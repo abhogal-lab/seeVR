@@ -66,8 +66,8 @@ function exportCurrentFig(path, filename, fig)
 
         fprintf('Exported figure to:\n  %s\n', pngFile);
 
-    catch ME
-        warning('Figure export failed: %s', ME.message);
+    catch 
+        warning('Figure export failed');
 
         % Last-resort fallback: try exportapp even if detection failed
         try
