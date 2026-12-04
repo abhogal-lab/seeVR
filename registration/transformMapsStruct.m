@@ -1,5 +1,6 @@
-function [] = transformMapsStruct(mapdir, TxFile, opts)
-global opts
+function opts = transformMapsStruct(mapdir, TxFile, opts)
+if nargin < 3, opts = struct(); end
+opts = seeVRInitOpts(opts);
 
 elastixroot = opts.elastixdir;
 
@@ -34,9 +35,9 @@ for kk = 1:length(dirinfo)
     if isNii || isNiiGz
         TxImg = fullfile(dirinfo(kk).folder, dirinfo(kk).name);
         try
-            [~] = transformixReg(TxImg, TxFile, opts.regOutput, elastixrootOS);
-        catch ME
-            warning('Failed to run transformixReg on %s: %s', TxImg, ME.message);
+            [~, opts] = transformixReg(TxImg, TxFile, opts.regOutput, opts);
+        catch
+            warning('Could not transform "%s".', TxImg);
         end
     else
         fprintf('Skipping unsupported file: %s\n', dirinfo(kk).name);

@@ -25,11 +25,12 @@
 % mask: binary mask defining region of interest
 %
 % dmData: a de-meaned version of the input data
-function [dmData] = demeanData(data, mask)
+function [dmData, opts] = demeanData(data, mask, opts)
 
 if nargin ==1; mask = []; end
+if nargin < 3, opts = struct(); end
+opts = seeVRInitOpts(opts);
 
-global opts;
 tf = class(data);
 data = double(data);
 mask = double(mask);

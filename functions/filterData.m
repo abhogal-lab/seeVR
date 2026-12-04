@@ -38,10 +38,11 @@
 %
 % *************************************************************************
 
-function [filtered_data] = filterData(data,guideim,mask,opts)
+function [filtered_data, opts] = filterData(data,guideim,mask,opts)
+if nargin < 4, opts = struct(); end
+opts = seeVRInitOpts(opts);
 data(isnan(data)) = 0;
-warning('off');
-global opts;
+warningCleanup = seeVRSuppressWarnings(); %#ok<NASGU>
 type = class(data);
 if isfield(opts,'filter'); else; opts.filter = 'gaussian'; end
 if isfield(opts,'spatialdim'); else; opts.spatialdim = 2; end
@@ -84,7 +85,7 @@ if ismac %use the standard gaussian filter
     disp('MAC detected. Defaulting to standard Gaussian filter')
     disp('... if you need to tune this filter (e.g. filterwidth) then directly smooth using smthData.m function')
 
-    [filtered_data] = smthData(data, mask, opts);
+    [filtered_data, opts] = smthData(data, mask, opts);
 
 else
 
@@ -94,6 +95,13 @@ else
     %run specified filter
     opts.sigma_spatial = double(opts.sigma_spatial);
     opts.sigma_range = double(opts.sigma_range);
+    if ismember(opts.filter,{'gaussian','bilateral','tips'})
+        if strcmp(opts.filter,'tips'), native = 'tipsFilter'; else, native = 'bilatFilter'; end
+        if ispc, native = ['win' native]; end
+        seeVRRequireFunctions(mfilename,{native});
+        previousThreads = getenv('OMP_NUM_THREADS');
+        restoreThreads = onCleanup(@() setenv('OMP_NUM_THREADS',previousThreads)); %#ok<NASGU>
+    end
     switch opts.filter
 
         case 'imguided'

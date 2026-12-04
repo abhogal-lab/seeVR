@@ -32,54 +32,54 @@
 % innuisance: regressors having a correlation lower than the threshold
 %
 % outnuisance: regressors having a correlation higher than the threshold
-function [innuisance, outnuisance] = filtRegressor(nuisance, probe, opts)
+function [innuisance, outnuisance, opts] = filtRegressor(nuisance, probe, opts)
+if nargin < 3, opts = struct(); end
+opts = seeVRInitOpts(opts);
 
-warning('off');
-global opts
+opts = seeVRApplyDefaults(opts,struct('motioncorr',0.3,'plot_nuisance_selection',true));
+validateattributes(opts.motioncorr,{'numeric'},{'scalar','real','finite','>=',0,'<=',1});
 
-if isfield(opts,'motioncorr'); else; opts.motioncorr = 0.3; end
-
-test1 = nuisance(1,:); test2 = nuisance(:,1);
-if length(test1) > length(test2); nuisance = nuisance'; end; clear test1 test2
-if iscolumn(probe) == 0; probe = probe'; end
-
-%remove nuisance correlating with probe
-autoCorr = abs(corr(probe,nuisance));
-autoCorr(autoCorr < opts.motioncorr) = 0; autoCorr(autoCorr > 0) = 1; %removes anything with more than weak correlation
-%remove highly correlated nuisance regressors to preserve signal response
-index = ([1:1:size(nuisance,2)]).*autoCorr;
-keep = index; keep(keep == 0) = []; keep(isnan(keep)) = [];
-leave = index; leave = find(index == 0);
-
-innuisance = nuisance; outnuisance = nuisance;
-
-innuisance(:,keep) = [];
-if isempty(innuisance)
-    disp('Motion threshold is set too low. Increase opts.motioncorr and try again')
+if isempty(nuisance)
+    innuisance = nuisance;
+    outnuisance = nuisance;
+    opts.nuisance_kept = [];
+    opts.nuisance_rejected = [];
     return
 end
-
-outnuisance(:,leave) = [];
-
-% Plot
-if isempty(outnuisance)
-    cols = 3; else; cols = 4;
+if isvector(nuisance), nuisance = nuisance(:); end
+if isvector(probe) && ~isempty(probe)
+    nuisance = seeVRTimeRows(nuisance,numel(probe),'nuisance');
 end
-xdata = opts.TR:opts.TR:length(probe)*opts.TR;
-figure;
-subplot(cols,1,1); plot(xdata, probe);
-title('reference signal'); xlabel('time(s)');
-xlim([0 xdata(end)]);
-set(gcf, 'Units', 'pixels', 'Position', [200, 500, 600, 800]);
-subplot(cols,1,2); plot(xdata, nuisance);
-title('motion parameters & derivatives'); xlabel('time(s)');
-xlim([0 xdata(end)]);
-subplot(cols,1,3); plot(xdata, innuisance);
-title('accepted nuisance signals'); xlabel('time(s)');
-xlim([0 xdata(end)]);
-if ~isempty(outnuisance)
-    subplot(cols,1,4); plot(xdata, outnuisance);
-    title('rejected nuisance signals'); xlabel('time(s)');
-    xlim([0 xdata(end)]);
+probe = seeVRTimeRows(probe,size(nuisance,1),'probe');
+varying = any(nuisance ~= nuisance(1,:),1);
+protected = any(probe ~= probe(1,:),1);
+rejected = ~varying;
+if any(varying) && any(protected)
+    correlations = abs(corr(probe(:,protected),nuisance(:,varying)));
+    rejected(varying) = any(correlations >= opts.motioncorr,1);
+end
+opts.nuisance_kept = find(~rejected);
+opts.nuisance_rejected = find(rejected);
+innuisance = nuisance(:,~rejected);
+outnuisance = nuisance(:,rejected);
+
+if opts.plot_nuisance_selection && (~isfield(opts,'plot_qc') || opts.plot_qc)
+    fig = seeVRQCFigure(opts,'Nuisance selection');
+    layout = tiledlayout(fig,3,1,'TileSpacing','compact','Padding','compact');
+    [time,label] = seeVRQCTime(size(nuisance,1),opts);
+    sets = {probe,innuisance,outnuisance};
+    names = {'Protected probes','Accepted nuisance','Rejected nuisance'};
+    for k = 1:3
+        ax = nexttile(layout);
+        if isempty(sets{k})
+            text(ax,0.5,0.5,'None','Units','normalized','HorizontalAlignment','center');
+            axis(ax,'off');
+        else
+            plot(ax,time,sets{k},'LineWidth',1.25);
+        end
+        title(ax,names{k});
+    end
+    xlabel(layout,label);
+    opts = seeVRExportQC(fig,opts,'nuisance_selection');
 end
 end

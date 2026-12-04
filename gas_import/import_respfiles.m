@@ -15,7 +15,8 @@
 % You should have received a copy of the GNU General Public License
 % along with this program.  If not, see <https://www.gnu.org/licenses/>. 
 
-function [newData1] = import_respfiles(fileToRead1, DELIMITER, HEADERLINES)
+function [newData1] = import_respfiles(fileToRead1, DELIMITER, HEADERLINES, exportToBase)
+if nargin < 4, exportToBase = nargout == 0; end
 
 %DELIMITER = ' ';
 %HEADERLINES = 2;
@@ -23,8 +24,10 @@ function [newData1] = import_respfiles(fileToRead1, DELIMITER, HEADERLINES)
 newData1 = importdata(fileToRead1, DELIMITER, HEADERLINES);
 
 % Create new variables in the base workspace from those fields.
-vars = fieldnames(newData1);
-for i = 1:length(vars)
-    assignin('base', vars{i}, newData1.(vars{i}));
+if exportToBase && isstruct(newData1)
+    vars = fieldnames(newData1);
+    for i = 1:length(vars)
+        assignin('base', vars{i}, newData1.(vars{i}));
+    end
 end
 

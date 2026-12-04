@@ -30,6 +30,7 @@ end
 nii.hdr = header;
 nii.hdr.dime.datatype = datatype;
 nii.untouch = 1;
+pathname = seeVRDirectory(pathname);
 save_untouch_nii(nii,fullfile(pathname,filename));
 
 end

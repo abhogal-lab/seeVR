@@ -1,4 +1,6 @@
-function [HRFidx, HRF_probe, HRFmeta] = convHRF(probe, opts)
+function [HRFidx, HRF_probe, HRFmeta, opts] = convHRF(probe, opts)
+if nargin < 2, opts = struct(); end
+opts = seeVRInitOpts(opts);
 % convHRF5 — FFT-style HRF convolution (matches convHRF2 mechanics)
 %   • model: 'gamma' (default) or 'exp'
 %   • use_onset: true/false  →  4 combinations total
@@ -19,8 +21,7 @@ function [HRFidx, HRF_probe, HRFmeta] = convHRF(probe, opts)
 %   • Padding/unpadding follow your pad/padfront behavior.
 %   • Optional LD removal via licols if opts.removeLD is true.
 
-warning('off');
-global opts;
+warningCleanup = seeVRSuppressWarnings(); %#ok<NASGU>
 
 % ---------- defaults ----------
 if ~isfield(opts,'model')      || isempty(opts.model),      opts.model = 'gamma'; end  % 'gamma'|'exp'
@@ -218,12 +219,14 @@ HRFmeta.index_columns = struct('onset_idx',1,'disp_idx',2,'under_idx',3);
 HRFmeta.notes         = 'Row 1 = normalized padded probe. onset_idx=0 denotes zero-onset branch. EXP ignores undershoot.';
 
 % ---------- quick preview ----------
-if opts.verbose
-    figure('Units','pixels','Position',[220,520,720,190]);
+if opts.verbose && (~isfield(opts,'plot_qc') || opts.plot_qc)
+    fig = seeVRQCFigure(opts,'Response regressors',[820 340]);
+    [time,label] = seeVRQCTime(size(HRF_probe,2),opts);
     hold on; cm = parula(size(HRF_probe,1));
-    for ii=1:size(HRF_probe,1), plot(HRF_probe(ii,:), 'Color', cm(ii,:)); end
-    plot(HRF_probe(1,:), 'k', 'LineWidth', 2);
-    title(sprintf('convHRF5: %s, onset=%d, N=%d', HRFmeta.model, HRFmeta.use_onset, size(HRF_probe,1)));
-    xlim([1 size(HRF_probe,2)]); box off; hold off
+    for ii=1:size(HRF_probe,1), plot(time,HRF_probe(ii,:), 'Color', cm(ii,:)); end
+    plot(time,HRF_probe(1,:), 'Color',[0.18 0.21 0.24], 'LineWidth', 1.8);
+    xlabel(label); ylabel('Regressor');
+    title(sprintf('Response regressors (%d)',size(HRF_probe,1)));
+    opts = seeVRExportQC(fig,opts,'response_regressors');
 end
 end

@@ -63,8 +63,9 @@
 %
 
 % ---------------------------------------------------------------
-function maps = recursiveLag(mask, data, probe, opts)
-global opts
+function [maps, opts] = recursiveLag(mask, data, probe, opts)
+if nargin < 4, opts = struct(); end
+opts = seeVRInitOpts(opts);
 %% Logical mask
 mask = logical(mask);
 
@@ -78,7 +79,6 @@ if ~isfield(opts,'norm_regr'),        opts.norm_regr      = 0;  end
 if ~isfield(opts,'lim'),              opts.lim            = 3;  end
 if ~isfield(opts,'lim_s'),            opts.lim_s          = 3;  end
 if ~isfield(opts,'THR'),              opts.THR            = 0.3; end
-if ~isfield(opts,'resultsdir'),       opts.resultsdir     = pwd;end
 if ~isfield(opts,'lowlag'),           opts.lowlag         = -8; end
 if ~isfield(opts,'highlag'),          opts.highlag        = 8; end
 if ~isfield(opts,'TR'),              error('opts.TR (seconds) must be supplied');end
@@ -89,8 +89,7 @@ if ~isfield(opts,'circular'), opts.circular = 1; end   % true = use circshift
 %% Derived parameters
 opts.adjlowlag  = opts.lowlag  * opts.interp_factor;
 opts.adjhighlag = opts.highlag * opts.interp_factor;
-opts.recursivedir = fullfile(opts.resultsdir,'recursiveLag');
-if ~exist(opts.recursivedir,'dir'), mkdir(opts.recursivedir); end
+opts = seeVRResultDir(opts,'recursivedir','recursiveLag');
 
 % ---------------- Data prep ------------------------
 [xx,yy,zz,dyn] = size(data);
@@ -254,12 +253,12 @@ lag_sec = opts.TR * lag_best / opts.interp_factor;
 % -------------------------------------------------------------------------
 % Diagnostic plot of evolving regressors ----------------------------------
 % -------------------------------------------------------------------------
-if opts.plot && regCounter >= 2
+if opts.plot && regCounter >= 2 && (~isfield(opts,'plot_qc') || opts.plot_qc)
     evolvingReg = evolvingReg(1:regCounter);
     taxis       = (0:numel(evolvingReg{1})-1) * opts.TR / opts.interp_factor;
 
-    figure('Name', 'Evolving regressors', 'Color', 'w'); hold on
-    cmap = jet(numel(evolvingReg));
+    fig = seeVRQCFigure(opts,'Evolving regressors'); hold on
+    cmap = parula(numel(evolvingReg));
     for ii = 1:numel(evolvingReg)
         plot(taxis, zscore(double(evolvingReg{ii})), 'Color', cmap(ii,:));
     end
@@ -282,7 +281,7 @@ savedir = opts.recursivedir;
 if opts.smoothmap
     fwhm_tmp  = opts.FWHM;        % backup
     opts.FWHM = [3 3 3];
-    maps.recursiveLag_map_smoothed = filterData(single(maps.recursiveLag_map), mask, mask, opts);
+    [maps.recursiveLag_map_smoothed, opts] = filterData(single(maps.recursiveLag_map), mask, mask, opts);
     opts.FWHM = fwhm_tmp; clear fwhm_tmp
     saveMap(maps.recursiveLag_map_smoothed, savedir, 'recursive_lag_map_smoothed', opts.info.map, opts);
 end
@@ -290,7 +289,6 @@ end
 % -------------------------------------------------------------------------
 % Save maps ---------------------------------------------------------------
 % -------------------------------------------------------------------------
-if ~exist(savedir, 'dir'), mkdir(savedir); end
 saveMap(lag_img, savedir, 'recursive_lag_map', opts.info.map, opts);
 saveMap(R_img, savedir, 'recursive_r_map',   opts.info.map, opts);
 

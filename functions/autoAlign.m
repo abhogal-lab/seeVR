@@ -29,9 +29,10 @@
 % *note all signals should be interpolated to the same timing - i.e. to the
 % TR of the fMRI scan. The functional ; resampletoTR.m can be used for this
 
-function [probe1a,probe2a] = autoAlign(probe1,probe2, TS)
-
-varCheck = nargin;
+function [probe1a,probe2a,opts] = autoAlign(probe1,probe2,TS,opts)
+if nargin < 4, opts = struct; end
+opts = seeVRApplyDefaults(opts,struct('plot_qc',true));
+varCheck = min(nargin,3);
 switch varCheck
     case 3
         if iscolumn(probe1); else; probe1 = probe1'; end
@@ -67,7 +68,7 @@ try
     newprobe1 = interp(newprobe1,10);
     TS1 = interp(TS,10);
     
-    if nargin == 3
+    if varCheck == 3
         newprobe2 = probe2(I-8:I+length(TS)+7,1);
         newprobe2 = interp(newprobe2,10);
     else
@@ -106,36 +107,50 @@ try
     %p = polyfit(x,SSE,4);
     
     
-    slm = slmengine(double(x),double(SSE),'plot','on','knots',20,'increasing','off', ...
+    slm = slmengine(double(x),double(SSE),'plot','off','knots',20,'increasing','off', ...
     'leftslope',0,'rightslope',0);  
     f = slmeval(x,slm)
     
     % Evaluate the fitted polynomial p and plot:
     %f = polyval(p,x);
-    figure; subplot(2,1,1)
-    plot(x,SSE,'o',x,f,'-')
-    %legend('SSE','4th order polynomial fit');
-    legend('SSE','spline fit');
-    title('Refined shift search')
+
     
     [M,I] = min(f);
-    if nargin == 3
+    if varCheck == 3
         probe1a = newprobe1(I:I+length(TS1)-1,1);
         probe2a = newprobe2(I:I+length(TS1)-1,1);
         %downsample
         probe1a = downsample(probe1a, 10);
         probe2a = downsample(probe2a, 10);
         TS1 =downsample(TS1, 10);
-        subplot(2,1,2); plot(rescale(probe1a),'m'); hold on; plot(rescale(TS1),'k'); hold on; plot(rescale(probe2a),'c')
+
     else
         probe1a = newprobe1(I:I+length(TS1)-1,1);
         %downsample
         probe1a = downsample(probe1a, 10);
         TS1 = downsample(TS1, 10);
-        subplot(2,1,2); plot(rescale(probe1a),'m'); hold on; plot(rescale(TS1),'k')
+
     end
 catch
-    error('check input data or use manual alignment')
+    error('seeVR:AutomaticAlignmentFailed','Automatic alignment failed.');
+end
+opts.alignment_search_index = I;
+if opts.plot_qc
+    fig = seeVRQCFigure(opts,'Automatic alignment');
+    layout = tiledlayout(fig,2,1,'TileSpacing','compact','Padding','compact');
+    ax = nexttile(layout);
+    plot(ax,x,SSE,'o',x,f,'-');
+    legend(ax,{'Measured error','Fitted error'});
+    xline(ax,I,'--','Selected');
+    xlabel(ax,'Search sample'); ylabel(ax,'Sum of squared error');
+    ax = nexttile(layout);
+    [time,label] = seeVRQCTime(numel(TS1),opts);
+    plot(ax,time,rescale(TS1),'Color',[0.18 0.21 0.24],'DisplayName','Reference');
+    hold(ax,'on');
+    plot(ax,time,rescale(probe1a),'Color',[0.11 0.42 0.43],'DisplayName','Primary probe');
+    if ~isempty(probe2a), plot(ax,time,rescale(probe2a),'DisplayName','Secondary probe'); end
+    legend(ax,'Location','best'); xlabel(ax,label); ylabel(ax,'Scaled signal');
+    opts = seeVRExportQC(fig,opts,'automatic_trace_alignment');
 end
 
 end

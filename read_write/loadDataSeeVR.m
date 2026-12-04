@@ -1,7 +1,11 @@
-function [image, info, header] = loadDataSeeVR(pathname, filename, varargin)
+function [image, info, header, opts] = loadDataSeeVR(pathname, filename, opts, varargin)
 %LOADDATASEEVR Unified loader for NIfTI timeseries, masks, maps, anatomical images.
 %
-%   [image, info, header] = loadDataSeeVR(pathname, filename, 'type', TYPE, 'useUntouch', FLAG)
+%   [image, info, header, opts] = loadDataSeeVR(pathname, filename, opts, ...
+%       'type', TYPE, 'useUntouch', FLAG)
+%
+% The legacy name/value form without an opts input remains accepted.  It
+% initializes a new options struct, which is available as the fourth output.
 %
 %   TYPE:
 %     'auto'       - default, treat as anatomical/image
@@ -26,16 +30,20 @@ function [image, info, header] = loadDataSeeVR(pathname, filename, varargin)
 %   This makes opts.info.* always consistent with MATLAB niftiwrite/niftiinfo
 %   expectations, so saving can be unified through niftiwrite.
 
-warning('off');
-global opts;
-if isempty(opts)
-    opts = struct;
+if nargin < 3 || isempty(opts)
+    opts = struct();
+elseif ~isstruct(opts)
+    % Backward compatibility: the third input used to begin varargin.
+    varargin = [{opts}, varargin];
+    opts = struct();
 end
+opts = seeVRInitOpts(opts);
 
 % -------------------- INPUT PARSING -------------------- %
 p = inputParser;
 p.addParameter('type', 'auto');
 p.addParameter('useUntouch', []);
+p.addParameter('TR', []);
 p.parse(varargin{:});
 loadType   = lower(p.Results.type);
 useUntouch = p.Results.useUntouch;
@@ -46,6 +54,7 @@ if ~ispc && ~isempty(filename) && filename(end) == char(10)
     filename(end) = [];
 end
 
+pathname = seeVRDirectory(pathname,false);
 image_path = fullfile(pathname, filename);
 
 % Always get MATLAB-style info
@@ -149,43 +158,30 @@ switch loadType
         opts.funcfile  = filename;
         opts.voxelsize = voxDim;
 
-        hasTR = false;
-        trVal = [];
-
-        if ndims(image) > 3
-            % Try to read TR (pixdim(5)) from info.raw or untouch header
-            if isfield(info, 'raw') && isfield(info.raw, 'pixdim') && numel(info.raw.pixdim) >= 5 ...
-                    && ~isempty(info.raw.pixdim(5))
-                trVal = info.raw.pixdim(5);
-            elseif ~isempty(header) && isfield(header, 'dime') && numel(header.dime.pixdim) >= 5
-                trVal = header.dime.pixdim(5);
-            end
-
-            if ~isempty(trVal)
-                % Convert ms → s if it looks like ms
-                if trVal > 10
-                    trVal = trVal / 1000;
-                end
-                opts.TR = trVal;
-                hasTR   = true;
-            end
-
-            opts.dyn = size(image, 4);
+        opts.dyn = size(image,4);
+        opts.source_files.timeseries = image_path;
+        opts.source_reader = 'native';
+        if useUntouch, opts.source_reader = 'untouch'; end
+        if ~isempty(p.Results.TR)
+            opts.TR = p.Results.TR;
+            opts.TR_source = 'explicit';
         end
-
-        % If TR not found → request from user
-        if ~hasTR
-            answer = inputdlg({'Enter TR (seconds):'}, 'TR Required', 1, {''});
-            if isempty(answer)
-                error('Timeseries detected but TR not provided — operation cancelled by user.');
+        if isfield(opts,'TR') && ~isempty(opts.TR) && ...
+                (~isfield(opts,'TR_source') || strcmp(opts.TR_source,'explicit'))
+            validateattributes(opts.TR,{'numeric'},{'scalar','real','finite','positive'});
+            opts.TR_source = 'explicit';
+        else
+            [opts.TR, opts.TR_source] = headerTR(info);
+            if isempty(opts.TR)
+                if ~usejava('desktop') || (isfield(opts,'interactive') && ~opts.interactive)
+                    error('seeVR:MissingTR','Supply opts.TR in seconds for "%s".',image_path);
+                end
+                answer = inputdlg({'Enter TR (seconds):'},'TR Required',1,{''});
+                if isempty(answer), error('seeVR:SelectionCancelled','TR entry was cancelled.'); end
+                opts.TR = str2double(answer{1});
+                validateattributes(opts.TR,{'numeric'},{'scalar','real','finite','positive'});
+                opts.TR_source = 'interactive';
             end
-            userTR = str2double(answer{1});
-            if isnan(userTR) || userTR <= 0
-                error('Invalid TR value. TR must be a positive numeric value in seconds.');
-            end
-
-            opts.TR = userTR;
-            fprintf('User-specified TR = %.3f seconds\n', userTR);
         end
 
         % Store info in MATLAB-native format
@@ -205,7 +201,7 @@ switch loadType
         if isfield(opts.info.map, 'ImageSize')
             opts.info.map.ImageSize = opts.info.ts.ImageSize(1:3);
         end
-        opts.mapDatatype = info.Datatype;
+        opts = seeVRApplyDefaults(opts,struct('mapDatatype',floatingDatatype(info.Datatype)));
 
         % Store original scaling for ts/map/mask derived from this
         opts.originalScaling.ts   = origScale;
@@ -214,6 +210,7 @@ switch loadType
 
         %% ----------------- MASK ----------------- %%
     case 'mask'
+        opts.source_files.mask = image_path;
         opts.info.mask = info;
         if isfield(opts.info.mask, 'MultiplicativeScaling')
             opts.info.mask.MultiplicativeScaling = 1;
@@ -224,8 +221,9 @@ switch loadType
 
         %% ----------------- MAP ----------------- %%
     case 'map'
+        opts.source_files.map = image_path;
         opts.info.map    = info;
-        opts.mapDatatype = info.Datatype;
+        opts = seeVRApplyDefaults(opts,struct('mapDatatype',floatingDatatype(info.Datatype)));
 
         opts.originalScaling.map = origScale;
         opts.voxelsize = voxDim;
@@ -244,5 +242,30 @@ switch loadType
         opts.originalScaling.image = origScale;
         opts.originalScaling.anat  = origScale;
 end
+end
 
+function [seconds, source] = headerTR(info)
+seconds = [];
+source = '';
+if ~isfield(info,'TimeUnits') || numel(info.PixelDimensions) < 4
+    return
+end
+value = info.PixelDimensions(4);
+if ~isfinite(value) || value <= 0, return; end
+switch lower(char(info.TimeUnits))
+    case {'second','seconds'}
+        scale = 1;
+    case {'millisecond','milliseconds'}
+        scale = 1/1000;
+    case {'microsecond','microseconds'}
+        scale = 1/1000000;
+    otherwise
+        return
+end
+seconds = double(value)*scale;
+source = ['header_' lower(char(info.TimeUnits))];
+end
+
+function datatype = floatingDatatype(datatype)
+if ~ismember(datatype,{'single','double'}), datatype = 'single'; end
 end

@@ -31,79 +31,55 @@
 % rdata: this is the shortened version of the input data
 %
 % opts.xdata and opts.dyn are updated to reflect the new shortened
-function [idx, rdata] = chopTimeseries(data,mask,idx)
+function [idx, rdata, opts] = chopTimeseries(data,mask,idx,opts)
+if nargin < 3, idx = []; end
+if nargin < 4, opts = struct(); end
+opts = seeVRApplyDefaults(opts, struct( ...
+    'save_rdata', false, 'verbose', false, 'niiwrite', false));
 
-% timeseries
-warning('off');
-global opts;
+inputClass = class(data);
+[idx, requested, interactive] = seeVRFrameRange(data,mask,idx, ...
+    'Select start and end point of epoch',true,opts);
+timeDim = ndims(data);
+opts.epoch_selection = struct('requested',requested,'frames',idx,'interactive',interactive);
+opts = seeVRApplyDefaults(opts,struct('epoch_start_frame',1));
+opts.epoch_start_frame = opts.epoch_start_frame + idx(1) - 1;
+subs = repmat({':'}, 1, timeDim);
+subs{timeDim} = idx(1):idx(2);
+rdata = data(subs{:});
 
-if isfield(opts,'save_rdata'); else; opts.save_rdata = 0; end %saves the shortened timeseries
-if isfield(opts,'verbose'); else; opts.verbose = 0; end %turn on/off select command output
-if isfield(opts,'dyn'); else; opts.dyn = size(data,ndims(data)); end %setup option if its not there
-if isfield(opts,'niiwrite'); else; opts.niiwrite = 0; end
-
-
-switch nargin
-    case 2
-        figure;  plot(meanTimeseries(data,mask));
-        title('Select start and end point of epoch');
-        [idx,~] = ginput(2); idx = round(idx);
-        close;
-        
-        switch ndims(data)
-            case 4
-                if idx(2) > size(data,4)
-                    idx(2) = size(data,4);
-                end
-                rdata = data(:,:,:,idx(1):idx(2));
-            case 3
-                if idx(2) > size(data,3)
-                    idx(2) = size(data,3);
-                end
-                rdata = data(:,:,idx(1):idx(2));
-        end
-        
-    case 3
-        switch ndims(data)
-            case 4
-                if idx(2) > size(data,4)
-                    idx(2) = size(data,4);
-                end
-                rdata = data(:,:,:,idx(1):idx(2));
-            case 3
-                if idx(2) > size(data,3)
-                    idx(2) = size(data,3);
-                end
-                rdata = data(:,:,idx(1):idx(2));
-        end
-        if opts.verbose; disp('Using user-supplied indices to select epoch'); end
-end
-if opts.verbose
-    disp('Updated header file to reflect new timeseries length');
-    disp('Updated opts.dyn to reflect new timeseries length');
+opts.dyn = size(rdata,timeDim);
+if isfield(opts,'TR') && ~isempty(opts.TR)
+    opts.xdata = opts.TR:opts.TR:(opts.TR * opts.dyn);
 end
 
-%update info structure
-if opts.niiwrite
+if opts.niiwrite && isfield(opts,'info') && isfield(opts.info,'ts')
     opts.info.rts = opts.info.ts;
-    opts.info.rts.raw.dim(5) = size(rdata,4);
-    opts.info.rts.ImageSize(4) = size(rdata,4);
-    
-    if opts.save_rdata
-        cd(opts.resultsdir)
-        niftiwrite(cast(rdata, opts.tsDatatype),'rBOLD',opts.info.rts);
+    if isfield(opts.info.rts,'raw')
+        opts.info.rts.raw.dim(5) = opts.dyn;
     end
-else
-    
-    if isfield(opts,'headers.ts');  end
-    if isfield(opts,'dyn'); opts.dyn = []; [opts.xdim,opts.ydim,opts.zdim,opts.dyn] = size(rdata); end
+    opts.info.rts.ImageSize(timeDim) = opts.dyn;
+elseif isfield(opts,'headers') && isfield(opts.headers,'ts')
     opts.headers.rts = opts.headers.ts;
-    opts.headers.rts.dime.dim(2:5) = size(rdata);
-    if opts.save_rdata
-        saveImageData(rdata, opts.headers.rts, opts.resultsdir, 'rBOLD.nii.gz', 64);
-    end
-    
+    opts.headers.rts.dime.dim(1+timeDim) = opts.dyn;
 end
-rdata = cast(rdata,opts.tsDatatype);
+
+if opts.save_rdata
+    opts = seeVRResultDir(opts,'','',true);
+    if opts.niiwrite && isfield(opts,'info') && isfield(opts.info,'rts')
+        saveMap(rdata, opts.resultsdir, 'rBOLD', opts.info.rts, opts);
+    elseif isfield(opts,'headers') && isfield(opts.headers,'rts')
+        saveImageData(rdata, opts.headers.rts, opts.resultsdir, 'rBOLD.nii.gz', 64);
+    else
+        error('seeVR:MissingHeader', ...
+            'No NIfTI metadata are available for saving rdata.');
+    end
+end
+
+if isfield(opts,'tsDatatype') && ~isempty(opts.tsDatatype)
+    rdata = cast(rdata, opts.tsDatatype);
+else
+    rdata = cast(rdata, inputClass);
+end
 end
 

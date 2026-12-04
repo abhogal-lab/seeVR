@@ -25,7 +25,6 @@ function [img_ts] = meanTimeseries(data, mask)
 
 mask(isnan(mask)) = 0;
 mask = logical(mask(:));
-coordinates = find(mask); 
 [voxel_ts,~] = grabTimeseries(data,mask);
 img_ts = nanmean(voxel_ts,1);   
 

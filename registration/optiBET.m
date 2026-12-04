@@ -32,192 +32,51 @@
 % opts.elastixdir: !!!Important: This is where the elastix binaries are
 % stored: e.g., /seeVR/registration/elastix
 
-function [mask anatBET] = optiBET(anatImg, opts)
-global opts;
+function [mask, anatBET, opts] = optiBET(anatImg, opts)
+if nargin < 2, opts = struct(); end
+opts = seeVRInitOpts(opts);
 
-[anatdir,~,~] = fileparts(anatImg);
-
-try opts.elastixdir; catch
-    error('elastix directory not specified for affineReg function... specify path to elastix: opts.elastixdir = ADDPATH')
+seeVRRequireFields(opts,'elastixdir',mfilename);
+opts = seeVRApplyDefaults(opts,struct('T1',true,'dilation',4));
+validateattributes(opts.dilation,{'numeric'},{'scalar','integer','nonnegative'});
+anatImg = char(java.io.File(char(anatImg)).getCanonicalPath());
+anatdir = fileparts(anatImg);
+if isfield(opts,'resultsdir') && ~isempty(opts.resultsdir)
+    opts = seeVRResultDir(opts);
+    anatdir = opts.resultsdir;
+end
+root = seeVRDirectory(fullfile(anatdir,'brain_extraction'));
+work = seeVRUniqueDir(root);
+opts.brain_extraction_dir = work;
+parameters = fullfile(opts.elastixdir,'parameter_files');
+if opts.T1, contrast = 'T1'; else, contrast = 'T2'; end
+reference = fullfile(opts.elastixdir,'MNI',[contrast '_1mm.nii.gz']);
+expected = {'result.1.nii.gz','TransformParameters.0.txt','TransformParameters.1.txt'};
+forwardParams = {fullfile(parameters,'ParameterFileAf_BET.txt'),fullfile(parameters,'ParameterFileBs_BET.txt')};
+forward = seeVRRegistrationRun(opts,'elastix',work, ...
+    seeVRRegistrationArgs(reference,anatImg,forwardParams),expected);
+opts.affineTxParamFileToTarget = forward{2};
+opts.bsplineTxParamFileToTarget = forward{3};
+reverseParams = {fullfile(parameters,'ParameterFileAf_rev_BET.txt'),fullfile(parameters,'ParameterFileBs_rev_BET.txt')};
+reverse = seeVRRegistrationRun(opts,'elastix',fullfile(work,'Inverse'), ...
+    seeVRRegistrationArgs(anatImg,forward{1},reverseParams),expected);
+opts.affineTxParamFileToInput = reverse{2};
+opts.bsplineTxParamFileToInput = reverse{3};
+mbs = fullfile(work,'mask_transform.txt');
+adaptElastixTransFile(reverse{3},mbs, ...
+    {'InitialTransformParametersFileName','FinalBSplineInterpolationOrder'},{reverse{2},0});
+maskFile = fullfile(anatdir,'anat_brain_mask.nii.gz');
+seeVRTransformFile(fullfile(opts.elastixdir,'MNI','brain_mask_1mm.nii.gz'),mbs,maskFile,opts);
+mask = niftiread(maskFile) ~= 0;
+[image,info,~,opts] = loadDataSeeVR(fileparts(anatImg),stringName(anatImg),opts,'type','anat');
+expanded = mask;
+if opts.dilation > 0, expanded = imdilate(mask,strel('sphere',opts.dilation)); end
+saveMap(image.*cast(expanded,'like',image),anatdir,'anat_brain',info,opts);
+anatBET = fullfile(anatdir,'anat_brain.nii.gz');
+mask = cast(mask,'like',image);
 end
 
-elastixroot = opts.elastixdir;
-
-if isfield(opts,'T1'); else; opts.T1 = 1; end
-if isfield(opts,'dilation'); else; opts.dilation = 4; end
-
-%setup OS-dependent paths
-if ispc
-    elastixrootOS = fullfile(elastixroot,'windows');
-elseif ismac
-    elastixrootOS = fullfile(elastixroot,'mac','bin');
-else
-    elastixrootOS = fullfile(elastixroot,'linux','bin');
+function name = stringName(path)
+[~,name,ext] = fileparts(path);
+name = [name ext];
 end
-
-if exist(fullfile(opts.elastixdir,'parameter_files','ParameterFileAf_BET.txt')) == 2
-    disp('found parameter file')
-    param_af_base = fullfile(opts.elastixdir,'parameter_files','ParameterFileAf_BET.txt');
-    param_af = fullfile(anatdir,'ParameterFileAf.txt');
-    copyfile(param_af_base, param_af)
-    disp(['copying affine parameter file for forward transform to: ', anatdir])
-else
-    error(['check elastix parameter file. Expected: ',fullfile(opts.elastixdir,'parameter_files','ParameterFileAf_BET.txt')])
-end
-
-if exist(fullfile(opts.elastixdir,'parameter_files','ParameterFileBs_BET.txt')) == 2
-    disp('found parameter file')
-    param_bs_base = fullfile(opts.elastixdir,'parameter_files','ParameterFileBs_BET.txt');
-    param_bs = fullfile(anatdir,'ParameterFileBs.txt');
-    copyfile(param_bs_base, param_bs)
-    disp(['copying affine parameter file for forward transform to: ', anatdir])
-else
-    error(['check elastix parameter file. Expected: ',fullfile(opts.elastixdir,'parameter_files','ParameterFileBs.txt')])
-end
-
-%select MNI image
-
-if opts.T1
-    disp('performing initial affine registration of brain extracted moving to brain extracted T1-weighted MNI image')
-    refImg = fullfile(opts.elastixdir,'MNI','T1_1mm.nii.gz')
-else
-    disp('performing initial affine registration of brain extracted moving to brain extracted T2-weighted MNI image')
-    refImg = fullfile(opts.elastixdir,'MNI','T2_1mm.nii.gz')
-end
-
-
-if ispc
-    bspline_command = ([fullfile(elastixrootOS,'elastix'),' -f ',refImg,' -m ',anatImg,' -p ',param_af,' -p ',param_bs,' -out ',anatdir ]);
-
-else
-    bspline_command = (['elastix -f ',refImg,' -m0 ',anatImg,' -p ',param_af,' -p ',param_bs,' -out ',anatdir ]);
-
-end
-
-dos(bspline_command);
-
-opts.affineTxParamFileToTarget = fullfile(anatdir,'TransformParameters.0.txt')
-opts.bsplineTxParamFileToTarget = fullfile(anatdir,'TransformParameters.1.txt')
-
-disp(['affinetransformation file saved as: ',fullfile(anatdir,'TransformParameters.0.txt')])
-disp(['bsplinetransformation file saved as: ',fullfile(anatdir,'TransformParameters.1.txt')])
-
-%rename output files
-if exist(fullfile(anatdir,'result.1.nii.gz')) == 2
-    name1 = fullfile(anatdir,'result.1.nii.gz');
-    name2 = fullfile(anatdir,'StructToMNI.nii.gz');
-    movefile(name1, name2)
-end
-
-trans_params = struct();
-trans_params.affine_to_target = opts.affineTxParamFileToTarget;
-trans_params.bspline_to_target = opts.bsplineTxParamFileToTarget;
-
-
-outputdir = fullfile(anatdir,'Inverse');
-if exist(outputdir) == 7
-    cd(outputdir);
-    delete *.*
-else
-    mkdir(outputdir);
-end
-
-input_img = fullfile(anatdir,'StructToMNI.nii.gz');
-
-if exist(fullfile(opts.elastixdir,'parameter_files','ParameterFileAf_rev_BET.txt')) == 2
-    disp('found parameter file')
-    param_af_base = fullfile(opts.elastixdir,'parameter_files','ParameterFileAf_rev_BET.txt');
-    param_af_rev = fullfile(outputdir,'ParameterFileAf_rev_BET.txt');
-    copyfile(param_af_base, param_af_rev)
-    disp(['copying affine parameter file for reverse transform to: ', outputdir])
-else
-    error(['check elastix parameter file. Expected: ',fullfile(opts.elastixdir,'parameter_files','ParameterFileAf_rev.txt')])
-end
-
-if exist(fullfile(opts.elastixdir,'parameter_files','ParameterFileBs_rev.txt')) == 2
-    disp('found parameter file')
-    param_bs_base = fullfile(opts.elastixdir,'parameter_files','ParameterFileBs_rev_BET.txt');
-    param_bs_rev = fullfile(outputdir,'ParameterFileBs_rev_BET.txt');
-    copyfile(param_bs_base, param_bs_rev)
-    disp(['copying affine parameter file for reverse transform to: ', outputdir])
-else
-    error(['check elastix parameter file. Expected: ',fullfile(opts.elastixdir,'parameter_files','ParameterFileBs_rev.txt')])
-end
-
-if ispc
-    reverse_command = ([fullfile(elastixrootOS,'elastix'),' -f ',anatImg,' -m ',input_img,' -p ',param_af_rev,' -p ',param_bs_rev,' -out ',outputdir]);
-else
-    reverse_command = (['elastix -f ',anatImg,' -m ',input_img,' -p ',param_af_rev,' -p ',param_bs_rev,' -out ',outputdir]);
-end
-dos(reverse_command);
-
-opts.affineTxParamFileToInput = fullfile(outputdir,'TransformParameters.0.txt')
-opts.bsplineTxParamFileToInput = fullfile(outputdir,'TransformParameters.1.txt')
-
-%rename output files
-if exist(fullfile(outputdir,'result.1.nii.gz')) == 2
-    name1 = fullfile(outputdir,'result.1.nii.gz');
-    name2 = fullfile(outputdir,'invertedT1.nii.gz');
-    movefile(name1, name2)
-end
-
-trans_params.affine_to_input = opts.affineTxParamFileToInput;
-trans_params.bspline_to_input = opts.bsplineTxParamFileToInput;
-
-%apply inverse transform to MNI brain mask
-disp('...inverting MNI brain mask')
-maskImg= fullfile(opts.elastixdir,'MNI','brain_mask_1mm.nii.gz')
-
-mbs = fullfile(outputdir,'mTransformParameters.1.txt');
-
-if ispc
-    adaptElastixTransFile( opts.bsplineTxParamFileToInput, mbs, 'InitialTransformParametersFileName', opts.affineTxParamFileToInput)
-    adaptElastixTransFile( mbs, mbs, 'FinalBSplineInterpolationOrder', '0') % nearest neighbor interpolation for binary masks
-    trans_command = [fullfile(elastixrootOS,'transformix'),' -in ',maskImg,' -out ',anatdir,' -tp ',mbs ];
-else
-    adaptElastixTransFile_linux( opts.bsplineTxParamFileToInput, mbs, 'InitialTransformParametersFileName', opts.affineTxParamFileToInput)
-    adaptElastixTransFile_linux( mbs, mbs, 'FinalBSplineInterpolationOrder', '0') % nearest neighbor interpolation for binary masks
-    trans_command = ['transformix -in ',maskImg,' -out ',anatdir,' -tp ',mbs ];
-end
-
-system(trans_command);
-
-%load anatomy and apply mask
-
-[mask,info] = loadMask(anatdir, 'result.nii.gz');
-[FILEPATH,NAME,EXT] = fileparts(anatImg);
-if exist(fullfile(FILEPATH,[NAME,EXT])) == 0
-EXT = '.nii.gz';
-end
-[anat,anat_info] = loadImage(FILEPATH, [NAME,EXT]);
-SE = strel('sphere', opts.dilation);
-anat_brain = anat.*imdilate((cast(mask, class(anat))),SE);
-
-%save images
-niftiwrite(anat_brain,fullfile(anatdir,'anat_brain'),anat_info, 'compressed',1);
-anatBET = fullfile(anatdir,'anat_brain.nii.gz')
-
-name1 = fullfile(anatdir, 'result.nii.gz');
-name2 = fullfile(anatdir,'anat_brain_mask.nii.gz');
-movefile(name1, name2);
-anatMask = fullfile(anatdir,'anat_brain_mask.nii.gz')
-
-%clean up files
-txtFiles = dir(fullfile(anatdir, '*.txt'));
-
-% Loop through each file and delete it
-for i = 1:length(txtFiles)
-    filePath = fullfile(anatdir, txtFiles(i).name);
-    delete(filePath);
-    fprintf('Deleted: %s\n', txtFiles(i).name); % Optional: Print the deleted file name
-end
-
-if exist(fullfile(anatdir,'Inverse')) == 7
-    status =  rmdir(fullfile(anatdir,'Inverse'), 's');
-end
-
-disp('clean-up files completed');
-disp('finished brain extraction...');
-mask = (cast(mask, class(anat)));
-end
-

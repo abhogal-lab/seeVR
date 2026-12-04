@@ -34,41 +34,20 @@
 % opts.elastixdir: !!!Important: This is where the elastix binaries are
 % stored: e.g., /seeVR-main/registration/elastix
 
-function [image] = transformixReg(inputImg, transformfile, transformdir, opts)
-global opts;
-
-try opts.elastixdir; catch
-    error('elastix directory not specified fir affineReg function... specify path to elastix: opts.elastixdir = ADDPATH')
+function [image, opts] = transformixReg(inputImg, transformfile, transformdir, opts)
+if nargin < 4 || isempty(opts)
+    opts = struct();
+elseif ischar(opts) || isstring(opts)
+    opts = struct('elastixdir', char(opts));
 end
-
-elastixroot = opts.elastixdir;
-
-%setup OS-dependent paths
-if ispc
-    elastixrootOS = fullfile(elastixroot,'windows');
-elseif ismac
-    elastixrootOS = fullfile(elastixroot,'mac','bin');
-else
-    elastixrootOS = fullfile(elastixroot,'linux','bin');
+opts = seeVRInitOpts(opts);
+seeVRRequireFields(opts,'elastixdir',mfilename);
+transformdir = seeVRDirectory(transformdir);
+[~,name,ext] = fileparts(inputImg);
+if strcmpi(ext,'.gz')
+    [~,name] = fileparts(name);
 end
-
-if ispc
-    transform_command = ([fullfile(elastixrootOS, 'transformix'),' -in ',inputImg,' -out ',transformdir, ' -tp ', transformfile]);
-else
-    transform_command = (['transformix -in ',inputImg,' -out ',transformdir, ' -tp ', transformfile]);
-end
-dos(transform_command);
-
-%rename image
-
-[~, name, ext] = fileparts(inputImg);
-% again to remove possible double.nii
-[~, name, ext2] = fileparts(name);
-
-name1 = fullfile(transformdir,'result.nii.gz');
-name2 = fullfile(transformdir,(['tr_',name,'.nii.gz']));
-movefile(name1, name2);
-% load registered image
-[image,~] = loadImage(transformdir, (['tr_',name,'.nii.gz']));
-
+opts.transformed_path = seeVRTransformFile(inputImg,transformfile, ...
+    fullfile(transformdir,['tr_' name '.nii.gz']),opts);
+image = niftiread(opts.transformed_path);
 end

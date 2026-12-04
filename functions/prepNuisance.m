@@ -29,8 +29,9 @@
 % innuisance: regressors having a correlation lower than the threshold
 %
 % outnuisance: regressors having a correlation higher than the threshold
-function [keep, leave] = prepNuisance(nuisance,probe, opts)
-global opts
+function [keep, leave, opts] = prepNuisance(nuisance,probe, opts)
+if nargin < 3, opts = struct(); end
+opts = seeVRInitOpts(opts);
 
 if isfield(opts,'filter_regressors'); else; opts.filter_regressors = 1; end
 if isfield(opts,'add_drift'); else; opts.add_drift = 1; end % add a linear drift term
@@ -42,8 +43,23 @@ if opts.motioncorr > 1 || opts.motioncorr < 0
 end
 
 % generate derivatives
-if opts.add_derivatives > 4 || opts.add_derivatives < 1
-    opts.add_derivatives = 1;
+validateattributes(opts.add_derivatives,{'numeric'},{'scalar','integer','>=',1,'<=',3},mfilename,'opts.add_derivatives');
+validateattributes(opts.legendre_order,{'numeric'},{'scalar','integer','nonnegative'});
+validateattributes(nuisance,{'numeric'},{'2d','finite','real','nonempty'});
+if isvector(nuisance), nuisance = nuisance(:); end
+inputLabels = "Input " + (1:size(nuisance,2));
+if isfield(opts,'nuisance_input_labels') && ~isempty(opts.nuisance_input_labels)
+    inputLabels = reshape(string(opts.nuisance_input_labels),1,[]);
+    if numel(inputLabels) ~= size(nuisance,2)
+        error('seeVR:NuisanceLabels','Provide one label per input nuisance column.');
+    end
+end
+labels = inputLabels;
+if opts.add_derivatives > 1
+    dtnuisance = zeros(size(nuisance));
+    for column = 1:size(nuisance,2)
+        dtnuisance(:,column) = gradient(nuisance(:,column));
+    end
 end
 
 switch opts.add_derivatives
@@ -52,24 +68,25 @@ switch opts.add_derivatives
         motion = nuisance;
     case 2
         disp('using input nuisance signals and temporal derivative')
-        dtnuisance =  gradient(nuisance); % temporal derivative
         motion = [nuisance dtnuisance];
+        labels = [labels "Derivative of " + inputLabels];
     case 3
         disp('using input nuisance signals and temporal derivative and square of input signal')
         sqnuisance = nuisance.*nuisance; % square of motion
-        dtnuisance =  gradient(nuisance); % temporal derivative
         motion = [nuisance dtnuisance sqnuisance];
+        labels = [labels "Derivative of " + inputLabels "Squared " + inputLabels];
 end
 
 if opts.add_drift ~= 0
     disp('adding drift term')
     if opts.legendre_order == 0; opts.legendre_order = 1; end
     for ii=1:opts.legendre_order
-    drift_term(ii,:) = LegendreN(ii, 1:1:length(nuisance));
+    drift_term(ii,:) = LegendreN(ii, 1:size(nuisance,1));
     end
     %concatenate motion params with drift term
     %np0 = [motion drift_term' flip(drift_term')];
     np0 = [motion drift_term'];
+    labels = [labels "Drift " + (1:opts.legendre_order)];
 
 else
     disp('no drift term added')
@@ -85,7 +102,13 @@ end
 % filter regressors
 if opts.filter_regressors
     disp('filtering regressors based on correlation value supplied in opts.motioncorr')
-    [keep, leave] = filtRegressor(np0, probe, opts);
+    [keep, leave, opts] = filtRegressor(np0, probe, opts);
+else
+    keep = np0;
+    leave = np0(:,[]);
+    opts.nuisance_kept = 1:size(np0,2);
+    opts.nuisance_rejected = [];
 end
+opts.nuisance_column_labels = cellstr(labels);
 end
 

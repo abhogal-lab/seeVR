@@ -98,9 +98,10 @@
 %   • A broad prior allows discovery of longer vascular delays
 % ----------------------------------------------------------
 
-function maps = LagVB(mask, gmMask, wmMask, data, probe, nuis, opts)
-global opts;
-opts.VBdir = fullfile(opts.resultsdir,'vbLAG'); mkdir(opts.VBdir);
+function [maps, opts] = lagVB(mask, gmMask, wmMask, data, probe, nuis, opts)
+if nargin < 7, opts = struct(); end
+opts = seeVRInitOpts(opts);
+opts = seeVRResultDir(opts,'VBdir','vbLAG',true);
 
 if ~isfield(opts,'plotPrior'), opts.plotPrior = true; end
 if ~isfield(opts,'delayPriorSD_GM'), opts.delayPriorSD_GM = 5; end %units of seconds
@@ -189,14 +190,14 @@ invV0 = 1/opts.priorVar;
 if isfield(opts,'priorVar_GM'), invV0_GM = 1 / opts.priorVar_GM; end
 if isfield(opts,'priorVar_WM'), invV0_WM = 1 / opts.priorVar_WM; else invV0_WM = invV0_GM; end
 
-if opts.plotPrior
-    figure('Name','Delay Prior','Color','w');
+if opts.plotPrior && (~isfield(opts,'plot_qc') || opts.plot_qc)
+    fig = seeVRQCFigure(opts,'Tissue delay priors');
     plot(opts.lags, delayPrior_GM, 'm', 'LineWidth', 2); hold on;
     plot(opts.lags, delayPrior_WM, 'c', 'LineWidth', 2);
     xlabel('Lag (s)'); ylabel('Prior Probability'); grid on;
     legend('GM prior','WM prior');
     title('Delay Priors with Shifted Means');
-    saveas(gcf,fullfile(opts.VBdir,'tissue_delay_priors.fig'));
+    opts = seeVRExportQC(fig,opts,'tissue_delay_priors');
 end
 
 
@@ -305,8 +306,8 @@ end
 if opts.smoothmap
     temp = opts.FWHM;
     opts.FWHM = [5 5 5];
-    maps.delay = filterData(single(maps.delay), mask, mask, opts);
-    maps.postLag = filterData(single(maps.postLag), mask, mask, opts);
+    [maps.delay, opts] = filterData(single(maps.delay), mask, mask, opts);
+    [maps.postLag, opts] = filterData(single(maps.postLag), mask, mask, opts);
     opts.FWHM = temp; clear temp
 end
 

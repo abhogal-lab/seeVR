@@ -41,11 +41,10 @@
 % /seeVR/registration/elastix/parameter_files and can be optimized as
 % needed. See the elastix manual
 
-function [] = funcToStruct(moveImg, moveMask, refImg, refMask, opts)
-global opts
-try opts.elastixdir; catch
-    error('elastix directory not specified... specify OS-dependent path to elastix: opts.elastixdir = ADDPATH')
-end
+function opts = funcToStruct(moveImg, moveMask, refImg, refMask, opts)
+if nargin < 5, opts = struct(); end
+opts = seeVRInitOpts(opts);
+seeVRRequireFields(opts, 'elastixdir', mfilename);
 
 disp(['moving image: ',moveImg])
 if exist(moveImg) == 2
@@ -78,7 +77,7 @@ end
 %perform affine registration of func to anat
 
 % affine transformdir
-opts.affine_dir = fullfile(opts.resultsdir,'affineReg'); mkdir(opts.affine_dir);
+opts = seeVRResultDir(opts,'affine_dir','affineReg',true);
 disp(['moving to fixed transform saved in: ',opts.affine_dir]);
 
 disp('checking for parameter file...')
@@ -92,7 +91,8 @@ end
 
 disp('performing registration of moving to fixed image')
 
-[~, forward_transform, ~] = affineReg(moveImg, moveMask, refImg, refMask, param_af, opts.affine_dir, opts.elastixdir);
+[~, forward_transform, ~, opts] = affineReg( ...
+    moveImg, moveMask, refImg, refMask, param_af, opts.affine_dir, opts);
 
 name1 = fullfile(opts.affine_dir,'result.0.nii.gz');
 name2 = fullfile(opts.affine_dir,'func2anat.nii.gz');
@@ -101,6 +101,6 @@ movefile(name1, name2)
 disp('registration of moving to anat complete')
 disp(['transformation file saved as: ',fullfile(opts.affine_dir,'TransformParameters.0.txt')])
 disp(['final image saved as: ',name2])
-opts.affineTxParamFile = fullfile(opts.affine_dir,'TransformParameters.0.txt');
+opts.affineTxParamFile = forward_transform;
 
 end

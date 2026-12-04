@@ -17,9 +17,10 @@
 % You should have received a copy of the GNU General Public License
 % along with this program.  If not, see <https://www.gnu.org/licenses/>.
 %
-function [maps] = carpetEdgeDetect(data, sort_map, mask, opts)
+function [maps, opts] = carpetEdgeDetect(data, sort_map, mask, opts)
+if nargin < 4, opts = struct(); end
+opts = seeVRInitOpts(opts);
 
-global opts
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
 % Carpet Plot Edge Detection
@@ -116,15 +117,11 @@ if isfield(opts.carpet,'interp_factor'); else; opts.carpet.interp_factor = 1; en
 
 
 %setup savedir
-opts.carpetdir = fullfile(opts.resultsdir,'carpet'); mkdir(opts.carpetdir);
-
-% delete any existing transit maps
-cd(opts.carpetdir);
-delete *transit*
+opts = seeVRResultDir(opts,'carpetdir','carpet',true);
 %% sort input data
 
 sort_map = sort_map(:);
-data = demeanData(data,mask);
+[data, opts] = demeanData(data,mask,opts);
 [voxels,coords] = grabTimeseries(data , mask);
 ivoxels = zeros([length(coords), size(voxels,2)*opts.carpet.interp_factor]);
 
@@ -172,15 +169,14 @@ subplot(1,2,1);
 imagesc(imgaussfilt(voxels)); colormap(gray); title('unsorted')
 subplot(1,2,2);
 imagesc(imgaussfilt(im1)); colormap(gray); title('sorted')
-saveas(gcf,[opts.carpetdir,'sorting.fig']);
+opts = seeVRExportQC(gcf,opts,'carpet_sorting');
 
 %generate a coordinate mask
 carpet_mask = zeros([1 numel(mask)]);
 carpet_mask(coords) = 1;
 carpet_mask = reshape(carpet_mask,size(mask));
 if opts.niiwrite
-    cd(opts.carpetdir)
-    niftiwrite(cast(carpet_mask, opts.maskDatatype),'carpetMask',opts.info.mask);
+    niftiwrite(cast(carpet_mask, opts.maskDatatype),fullfile(opts.carpetdir,'carpetMask'),opts.info.mask);
 else
     saveImageData(carpet_mask, opts.headers.mask, opts.carpetdir, 'carpetMask.nii.gz', 64);
 end
@@ -218,7 +214,7 @@ else
     opts.FMWH = [12 12];
     opts.spatialdim = 2;
     im_mask = ones(size(im1));
-    [smoothed_data] = filterData(im1,im1,im_mask,opts);
+    [smoothed_data, opts] = filterData(im1,im1,im_mask,opts);
 end
 
 old_im1 = im1;
@@ -422,9 +418,9 @@ xlabel('Time (s)', 'fontweight', 'bold', 'FontSize', 12);
 ylabel('Transit time (s)', 'fontweight', 'bold', 'FontSize', 12);
 
 if opts.carpet.edge > 0
-    saveas(gcf,[opts.carpetdir,'times_falling.fig']);
+    opts = seeVRExportQC(gcf,opts,'carpet_times_falling');
 else
-    saveas(gcf,[opts.carpetdir,'times_rising.fig']);
+    opts = seeVRExportQC(gcf,opts,'carpet_times_rising');
 end
 
 %generate transit maps
@@ -511,14 +507,14 @@ hLegend2.Location = 'southeast';
 hold off;
 
 if opts.carpet.edge > 0
-    saveas(gcf,[opts.carpetdir,'lines_falling.fig']);
+    opts = seeVRExportQC(gcf,opts,'carpet_lines_falling');
 else
-    saveas(gcf,[opts.carpetdir,'lines_rising.fig']);
+    opts = seeVRExportQC(gcf,opts,'carpet_lines_rising');
 end
 
 %save maps
 disp('saving maps in .mat file' )
 carpet_maps = maps;
-save([opts.carpetdir,'carpet_Maps.mat'], 'carpet_maps');
+save(fullfile(opts.carpetdir,'carpet_Maps.mat'), 'carpet_maps');
 
 end

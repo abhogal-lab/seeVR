@@ -16,30 +16,31 @@
 % You should have received a copy of the GNU General Public License
 % along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-function [newprobe, maps] = lagCVR(refmask, mask, data, probe, nuisance, opts)
+function [newprobe, maps, opts] = lagCVR(refmask, mask, data, probe, nuisance, opts)
+% opts.glm_batch_voxels limits the number of voxels fit together during GLM lag mapping.
+if nargin < 6, opts = struct(); end
+opts = seeVRInitOpts(opts);
+seeVRRequireFunctions(mfilename,{'xcorr','interp'});
+if isfield(opts,'record_run') && opts.record_run
+    [newprobe, maps, opts] = seeVRRecordAnalysis(mfilename,{refmask,mask,data,probe,nuisance},opts);
+    return
+end
 % Copyright (C) Alex A. Bhogal
 % sections of this code were contributed by Allen A. Champagne
 % lagCVR2: calculates hemodynamic parameter maps with associated statistical maps
 %
 % This version fixes several correctness issues in lagCVR while preserving the
-% original structure and outputs. Requested: keep the `global opts` aspect intact.
+% original numerical structure while returning updated options explicitly.
 
 refmask = logical(refmask);
 mask    = logical(mask);
 probe   = double(probe);
 data    = double(data);
 chunk = 500; %for progress bar
-try
-    warning('off');
-    warning('off', 'MATLAB:rankDeficientMatrix');
-    spmd
-        warning('off', 'MATLAB:rankDeficientMatrix');
-    end
-catch
-end
+warningCleanup = seeVRSuppressWarnings( ...
+    'MATLAB:rankDeficientMatrix'); %#ok<NASGU>
 
 % (per user request) keep this line unchanged
-global opts;
 
 % Clean data
 data(isnan(data)) = 0;
@@ -56,25 +57,34 @@ maps = struct();
 if ~iscolumn(probe), probe = probe'; end
 
 %% Nuisance handling & preparation
-np = [];
-norm_np = [];
-idx = [];
+if ~isfield(opts,'interp_factor'), opts.interp_factor = 4; end
+validateattributes(opts.interp_factor, {'numeric'}, {'scalar','integer','positive','finite'}, ...
+    mfilename, 'opts.interp_factor');
 
-if isempty(nuisance)
-    np = [];
-else
-    % Ensure T x K
-    if size(nuisance,1) < size(nuisance,2), nuisance = nuisance'; end
-    % Interpolate & rescale (original behavior)
-    np = zeros(size(nuisance,1)*opts.interp_factor, size(nuisance,2));
-    for ii = 1:size(nuisance,2)
-        np(:,ii) = rescale(interp(nuisance(:,ii), opts.interp_factor), -1, 1);
+norm_np = [];
+if ~isempty(nuisance)
+    % Match the native BOLD time axis before screening nuisance regressors.
+    nFrames = size(data,4);
+    if size(nuisance,1) ~= nFrames && size(nuisance,2) == nFrames
+        nuisance = nuisance.';
     end
-    % Prepare nuisance with helper (original call)
-    opts.motioncorr = 0.3;
-    [np, ~] = prepNuisance(nuisance, probe, opts); %#ok<ASGLU>
-    % Remove linearly dependent columns
-    [norm_np, idx] = licols(np); %#ok<ASGLU>
+    if size(nuisance,1) ~= nFrames
+        error('seeVR:InvalidNuisanceLength', ...
+            'Nuisance regressors must contain one sample per BOLD frame.');
+    end
+
+    opts = seeVRApplyDefaults(opts,struct('motioncorr',0.3));
+    [prepared, ~, opts] = prepNuisance(nuisance, probe, opts);
+    if ~isempty(prepared)
+        if opts.interp_factor > 1
+            interpolated = zeros(nFrames * opts.interp_factor, size(prepared,2));
+            for column = 1:size(prepared,2)
+                interpolated(:,column) = interp(prepared(:,column), opts.interp_factor);
+            end
+            prepared = interpolated;
+        end
+        norm_np = licols(prepared);
+    end
 end
 
 %% Defaults
@@ -82,7 +92,6 @@ if ~isfield(opts,'gpu'),             opts.gpu = 0;                end
 if ~isfield(opts,'niiwrite'),        opts.niiwrite = 0;           end
 if ~isfield(opts,'plot'),            opts.plot = 0;               end
 if ~isfield(opts,'prewhite'),        opts.prewhite = 0;           end
-if ~isfield(opts,'interp_factor'),   opts.interp_factor = 4;      end
 if ~isfield(opts,'load_probe'),      opts.load_probe = 0;         end
 if ~isfield(opts,'save_rts'),        opts.save_rts = 0;           end
 if ~isfield(opts,'trace_corr'),      opts.trace_corr = 1;         end
@@ -99,7 +108,6 @@ if ~isfield(opts,'win_size'),        opts.win_size = 1;           end
 if ~isfield(opts,'passes'),          opts.passes = 10;            end
 if ~isfield(opts,'medfilt_maps'),    opts.medfilt_maps = 1;       end
 if ~isfield(opts,'filloutliers'),    opts.filloutliers = 1;       end
-if ~isfield(opts,'figdir'),          opts.figdir = opts.resultsdir; end
 if opts.niiwrite
     if ~isfield(opts,'info') || ~isfield(opts.info,'rts')
         opts.info.rts = opts.info.ts;
@@ -135,18 +143,18 @@ if opts.trace_corr == 0 && opts.robust == 1
 end
 
 % Setup directories
-if ~isfield(opts,'resultsdir'), opts.resultsdir = fullfile(pwd); end
+opts = seeVRResultDir(opts);
 if opts.corr_model
-    opts.corrlagdir = fullfile(opts.resultsdir,'corrLAG'); if ~exist(opts.corrlagdir,'dir'), mkdir(opts.corrlagdir); end
+    opts.corrlagdir = seeVRDirectory(fullfile(opts.resultsdir,'corrLAG'));
     if opts.cvr_maps
-        opts.corrCVRdir = fullfile(opts.corrlagdir,'CVR'); if ~exist(opts.corrCVRdir,'dir'), mkdir(opts.corrCVRdir); end
+        opts.corrCVRdir = seeVRDirectory(fullfile(opts.corrlagdir,'CVR'));
     end
 end
 if ~opts.corr_model, opts.cvr_maps = 0; end
 if opts.glm_model
-    opts.glmlagdir = fullfile(opts.resultsdir,'glmLAG'); if ~exist(opts.glmlagdir,'dir'), mkdir(opts.glmlagdir); end
+    opts.glmlagdir = seeVRDirectory(fullfile(opts.resultsdir,'glmLAG'));
     if opts.cvr_maps
-        opts.glmCVRdir = fullfile(opts.glmlagdir,'CVR'); if ~exist(opts.glmCVRdir,'dir'), mkdir(opts.glmCVRdir); end
+        opts.glmCVRdir = seeVRDirectory(fullfile(opts.glmlagdir,'CVR'));
     end
 end
 
@@ -154,7 +162,6 @@ end
 if ~isfield(opts,'robustTstat'), opts.robustTstat = 1; end
 if ~isfield(opts,'robustR'),     opts.robustR = 0;   end
 
-cd(opts.resultsdir);
 datatype = 16; % NIfTI float32
 
 [xx, yy, zz, dyn] = size(data);
@@ -176,34 +183,28 @@ else
     [orig_voxel_ts, coordinates] = grabTimeseries(data, mask); % V x T
 end
 
-% GM/reference coordinates (for potential diagnostics)
-[gm_voxel_ts, gmcoordinates] = grabTimeseries(data, refmask); %#ok<NASGU>
-
-% Prewhitening (if requested)
+% Prewhiten the voxel series only when the maps will use them.
 if opts.prewhite
-    gm_voxel_ts = gm_voxel_ts';
-    parfor ii = 1:size(gmcoordinates,1)
-        [gm_voxel_ts(:,ii), ~, ~] = prewhiten(gm_voxel_ts(:,ii));
+    if ~opts.cvr_maps
+        pw_voxel_ts = orig_voxel_ts';
+        parfor ii = 1:numel(coordinates)
+            [pw_voxel_ts(:,ii), ~, ~] = prewhiten(pw_voxel_ts(:,ii));
+        end
+        pw_voxel_ts = pw_voxel_ts';
     end
-    gm_voxel_ts = gm_voxel_ts';
-    pw_voxel_ts = orig_voxel_ts';
-    parfor ii = 1:size(coordinates,1)
-        [pw_voxel_ts(:,ii), ~, ~] = prewhiten(pw_voxel_ts(:,ii));
-    end
-    pw_voxel_ts = pw_voxel_ts';
     [probe, ~, ~] = prewhiten(probe);
 end
 
 %% Optimize / load BOLD regressor (newprobe)
 if opts.refine_regressor
-    probename = 'final_probe.mat';
+    probename = fullfile(opts.resultsdir,'final_probe.mat');
+    if isfield(opts,'probe_file') && ~isempty(opts.probe_file), probename = opts.probe_file; end
     if exist(probename,'file') && opts.load_probe
         s = load(probename);
         newprobe = s.newprobe;
         disp('found existing probe; skipping generation of BOLD regressor');
     else
-        newprobe = optimizeRegressor(probe, data, refmask, opts);
-        save(fullfile(opts.resultsdir,'final_probe.mat'), 'newprobe');
+        [newprobe, opts] = optimizeRegressor(probe, data, refmask, opts);
         disp('Finished creating optimized regressor');
         clear s
     end
@@ -218,9 +219,12 @@ end
 newprobe = interp(newprobe, opts.interp_factor);   % row or column later standardized
 orig_regr = interp(orig_regr, opts.interp_factor);
 probe     = orig_regr;                             % keep name 'probe' for consistency
+if isfield(opts,'record_capture') && opts.record_capture
+    opts.run_design = struct('original_probe',orig_regr,'fitted_probe',newprobe, ...
+        'nuisance',norm_np,'sample_interval',opts.TR/opts.interp_factor);
+end
 
-%% Build interpolated whole-brain matrix
-wb_voxel_ts = zeros(length(coordinates), dyn * opts.interp_factor);
+%% Prepare voxel time series
 if opts.cvr_maps && opts.prewhite
     % CVR + prewhite not compatible (original note)
     opts.prewhite = 0;
@@ -229,13 +233,21 @@ if opts.cvr_maps && opts.prewhite
 end
 
 if opts.prewhite
-    parfor ii = 1:length(coordinates)
-        wb_voxel_ts(ii,:) = interp(pw_voxel_ts(ii,:), opts.interp_factor);
-    end
+    voxel_ts = pw_voxel_ts;
 else
-    parfor ii = 1:length(coordinates)
-        wb_voxel_ts(ii,:) = interp(orig_voxel_ts(ii,:), opts.interp_factor);
+    voxel_ts = orig_voxel_ts;
+end
+clear pw_voxel_ts orig_voxel_ts
+
+if opts.corr_model
+    wb_voxel_ts = zeros(numel(coordinates),dyn * opts.interp_factor);
+    parfor ii = 1:numel(coordinates)
+        wb_voxel_ts(ii,:) = interp(voxel_ts(ii,:),opts.interp_factor);
     end
+    clear voxel_ts
+else
+    % A GLM-only run interpolates each voxel batch on demand.
+    clear data
 end
 
 %% ------------------------------------------------------------------------
@@ -405,9 +417,8 @@ if opts.corr_model
 
                 if opts.save_rts
                     if opts.niiwrite
-                        cd(opts.corrlagdir);
                         disp('saving correlation timeseries based on optimized regressor');
-                        niftiwrite(cast(corr_ts,opts.mapDatatype),'correlation_timeseries_refined_probe',opts.info.rts);
+                        niftiwrite(cast(corr_ts,opts.mapDatatype),fullfile(opts.corrlagdir,'correlation_timeseries_refined_probe'),opts.info.rts);
                     else
                         disp('saving correlation timeseries based on optimized regressor');
                         saveImageData(corr_ts, opts.headers.ts, opts.corrlagdir,  'correlation_timeseries_refined_probe.nii.gz', datatype);
@@ -429,8 +440,7 @@ if opts.corr_model
 
                 if opts.save_rts
                     if opts.niiwrite
-                        cd(opts.corrlagdir);
-                        niftiwrite(cast(corr_ts,opts.mapDatatype),'correlation_timeseries',opts.info.rts);
+                        niftiwrite(cast(corr_ts,opts.mapDatatype),fullfile(opts.corrlagdir,'correlation_timeseries'),opts.info.rts);
                     else
                         saveImageData(corr_ts, opts.headers.ts, opts.corrlagdir, 'correlation_timeseries.nii.gz', datatype);
                     end
@@ -480,12 +490,12 @@ if opts.cvr_maps
                 rs_newprobe = rescale(newprobe, 0.0001, 1);
                 coef = glmfit(rs_newprobe, probe);
                 eff_probe = coef(2,1)*rs_newprobe + coef(1,1);
-                if ~isempty(opts.figdir)
-                    f = figure('visible','off');
+                if ~isfield(opts,'plot_qc') || opts.plot_qc
+                    f = seeVRQCFigure(opts,'Effective probes');
                     subplot(3,1,1); plot(probe,'b'); title('initial probe'); ylabel('mmHg')
                     subplot(3,1,2); plot(newprobe);  title('BOLD regressor'); ylabel('% BOLD')
                     subplot(3,1,3); plot(probe,'b'); hold on; plot(eff_probe,'r'); title('effective probe'); ylabel('mmHg')
-                    saveas(f, fullfile(opts.figdir,'effective_probes.fig')); close(f);
+                    opts = seeVRExportQC(f,opts,'effective_probes'); close(f);
                 end
                 disp('Generating base maps using effective probe trace');
                 regr = eff_probe(:)'; % row
@@ -520,6 +530,7 @@ if opts.cvr_maps
         end
         bT = regr_coef(2,:) ./ STDEVr(1,:);
         R2 = 1 - SSE ./ SST;
+        clear X Y
 
         bR2(1, coordinates)   = R2;  bR2  = reshape(bR2,  [xx yy zz]);
         bSSE(1, coordinates)  = SSE; bSSE = reshape(bSSE, [xx yy zz]);
@@ -635,12 +646,11 @@ if opts.cvr_maps
             maps.XCORR.CVR.cCVR   = cCVR;  maps.XCORR.CVR.cR2   = cR2;
             maps.XCORR.CVR.cSSE   = cSSE;  maps.XCORR.CVR.cTstat= cTstat;
 
-            lagregressor = zeros([xx*yy*zz dyn*opts.interp_factor]);
-            lagregressor(coordinates,:) = shifted_regr;
             if opts.save_rts
+                lagregressor = zeros([xx*yy*zz dyn*opts.interp_factor]);
+                lagregressor(coordinates,:) = shifted_regr;
                 if opts.niiwrite
-                    cd(opts.corrCVRdir);
-                    niftiwrite(cast(lagregressor,opts.mapDatatype),'correlation_timeseries_lagregressor_map',opts.info.rts);
+                    niftiwrite(cast(lagregressor,opts.mapDatatype),fullfile(opts.corrCVRdir,'correlation_timeseries_lagregressor_map'),opts.info.rts);
                 else
                     saveImageData(lagregressor, opts.headers.ts, opts.corrCVRdir, 'correlation_timeseries_lagregressor_map.nii.gz', datatype);
                 end
@@ -657,12 +667,11 @@ if opts.cvr_maps
             maps.XCORR.CVR.cCVR_eff   = cCVR;  maps.XCORR.CVR.cR2_eff   = cR2;
             maps.XCORR.CVR.cSSE_eff   = cSSE;  maps.XCORR.CVR.cTstat_eff= cTstat;
 
-            lagregressor = zeros([xx*yy*zz dyn*opts.interp_factor]);
-            lagregressor(coordinates,:) = shifted_regr;
             if opts.save_rts
+                lagregressor = zeros([xx*yy*zz dyn*opts.interp_factor]);
+                lagregressor(coordinates,:) = shifted_regr;
                 if opts.niiwrite
-                    cd(opts.corrCVRdir);
-                    niftiwrite(cast(lagregressor,opts.mapDatatype),'correlation_timeseries_effective_lagregressor_map',opts.info.rts);
+                    niftiwrite(cast(lagregressor,opts.mapDatatype),fullfile(opts.corrCVRdir,'correlation_timeseries_effective_lagregressor_map'),opts.info.rts);
                 else
                     saveImageData(lagregressor, opts.headers.ts, opts.corrCVRdir, 'correlation_timeseries_effective_lagregressor_map.nii.gz', datatype);
                 end
@@ -673,6 +682,7 @@ if opts.cvr_maps
                 RC(4,:,:,:)    = mask.*cR2;
             end
         end
+        clear shifted_regr lagregressor
         disp('Stimulus response data is saved');
     end
 end
@@ -696,8 +706,7 @@ if opts.cvr_maps && opts.eff_probe && opts.trace_corr && opts.robust
 
     if opts.robustTstat
         if opts.niiwrite
-            cd(opts.corrCVRdir);
-            niftiwrite(cast(mask.*robustIT, opts.mapDatatype),'CVR_based_on_highest_Tstat_map',opts.info.map);
+            niftiwrite(cast(mask.*robustIT, opts.mapDatatype),fullfile(opts.corrCVRdir,'CVR_based_on_highest_Tstat_map'),opts.info.map);
         else
             saveImageData(mask.*robustIT, opts.headers.map, opts.corrCVRdir,'CVR_based_on_highest_Tstat_map.nii.gz', datatype);
         end
@@ -717,10 +726,28 @@ end
 %  GLM-based lag mapping (optional)
 %% ------------------------------------------------------------------------
 if opts.glm_model
+    clear data
+    Tfull = dyn * opts.interp_factor;
+    % Limit each temporary time-by-voxel matrix to about 8 MiB by default.
+    defaultBatchSize = max(1,min(4096,floor(2^20/Tfull)));
+    opts = seeVRApplyDefaults(opts,struct('glm_batch_voxels',defaultBatchSize));
+    validateattributes(opts.glm_batch_voxels,{'numeric'},{'scalar','integer','positive','finite'}, ...
+        mfilename,'opts.glm_batch_voxels');
+    if opts.corr_model
+        voxel_ts = wb_voxel_ts;
+        clear wb_voxel_ts
+        glmInterp = [];
+    else
+        glmInterp = opts.interp_factor;
+    end
+
     % Lags from autocorrelation of newprobe to set bounds (as original pattern)
     [~,lags] = xcorr(newprobe, newprobe, opts.adjhighlag,'coeff');
     idx_trim = (lags <= opts.adjlowlag) | (lags >= opts.adjhighlag);
     lags(idx_trim) = [];
+    if isempty(lags)
+        error('seeVR:NoGLMLags','The chosen GLM lag range contains no candidate lags.');
+    end
 
     q0 = cputime;
     if opts.trace_corr, qq = [1 2]; else, qq = 1; end
@@ -735,104 +762,9 @@ if opts.glm_model
         end
 
     
-        % Build lagged regressor matrix
-        Tfull = dyn * opts.interp_factor;
-        regr_matrix = zeros(numel(lags), Tfull);
-        for ii = 1:numel(lags)
-            s = lags(ii);
-            rr = circshift(regr, s);
-            if s > 0
-                rr(1:s) = regr(1);
-            elseif s < 0
-                rr(end+s+1:end) = regr(end);
-            end
-            regr_matrix(ii,:) = rr;
-        end
-
-        % Regress at each lag
-        if isempty(norm_np) || nnz(norm_np) == 0
-            regr_coef = zeros([numel(lags), 2, length(coordinates)]);
-            if opts.gpu
-                wbG = gpuArray(wb_voxel_ts);
-                for ii = 1:size(regr_matrix,1)
-                    A = regr_matrix(ii,:);
-                    keep = ~isnan(A);
-                    C = [ones([nnz(keep) 1]) A(keep)'];
-                    regr_coef(ii,:,:) = gather(C \ wbG(:,keep)');
-                end
-            else
-              
-                parfor ii = 1:size(regr_matrix,1)
-                    A = regr_matrix(ii,:);
-                    keep = ~isnan(A);
-                    C = [ones([nnz(keep) 1]) A(keep)'];
-                    regr_coef(ii,:,:) = C \ wb_voxel_ts(:,keep)';
-                end
-            end
-
-
-            % Select best lag per voxel by R2
-            maxindex = zeros([1 size(wb_voxel_ts,1)]);
-            beta     = zeros([1 size(wb_voxel_ts,1)]);
-            rsquared = zeros([1 size(wb_voxel_ts,1)]);
-
-            for ii = 1:size(wb_voxel_ts,1)
-                tcoef = squeeze(regr_coef(:,:,ii)); % L x 2
-                Xv    = wb_voxel_ts(ii,:);         % 1 x T
-                R2 = zeros(1,size(regr_matrix,1));
-                for jj = 1:size(regr_matrix,1)
-                    keep = ~isnan(regr_matrix(jj,:));
-                    tY   = tcoef(jj,2).*regr_matrix(jj,keep) + tcoef(jj,1);
-                    R2(jj) = corr(tY(:), Xv(keep)')^2;
-                end
-                [M,I] = max(R2);
-                maxindex(1,ii) = I;
-                rsquared(1,ii) = M;
-                beta(1,ii)     = tcoef(I,2); % slope is col 2 (no nuisance)
-            end
-        else
-            % With nuisance: design = [1 nuis... reg]
-            regr_coef = zeros([numel(lags), (size(norm_np,2)+2), length(coordinates)]);
-            if opts.gpu
-                wbG = gpuArray(wb_voxel_ts);
-                for ii = 1:size(regr_matrix,1)
-                    A = regr_matrix(ii,:);
-                    keep = ~isnan(A);
-                    C = [ones([nnz(keep) 1]) norm_np(keep,:) A(keep)'];
-                    regr_coef(ii,:,:) = gather(C \ wbG(:,keep)');
-                end
-            else
-
-                parfor ii = 1:size(regr_matrix,1)
-                    A = regr_matrix(ii,:);
-                    keep = ~isnan(A);
-                    C = [ones([nnz(keep) 1]) norm_np(keep,:) A(keep)'];
-                    regr_coef(ii,:,:) = C \ wb_voxel_ts(:,keep)';
-                end
-            end
-            try send(queue, inf); catch; end %force close queue
-
-            % Select best lag per voxel by R2 with full fitted Y
-            maxindex = zeros([1 size(wb_voxel_ts,1)]);
-            beta     = zeros([1 size(wb_voxel_ts,1)]);
-            rsquared = zeros([1 size(wb_voxel_ts,1)]);
-            for ii = 1:size(wb_voxel_ts,1)
-                tcoef = squeeze(regr_coef(:,:,ii)); % L x (2+K)
-                Xv    = wb_voxel_ts(ii,:);
-                R2 = zeros(1,size(regr_matrix,1));
-                for jj = 1:size(regr_matrix,1)
-                    keep = ~isnan(regr_matrix(jj,:));
-                    Xdes = [ones(nnz(keep),1), norm_np(keep,:), regr_matrix(jj,keep)'];
-                    tY   = Xdes * tcoef(jj,:)';
-                    R2(jj) = corr(tY(:), Xv(keep)')^2;
-                end
-                [M,I] = max(R2);
-                maxindex(1,ii) = I;
-                rsquared(1,ii) = M;
-                % regressor β is LAST column when nuisance present
-                beta(1,ii)     = tcoef(I, end);
-            end
-        end
+        regr_matrix = shiftGLMRegressors(regr,lags);
+        [maxindex,beta,SSE,SST,cT] = fitGLMLagBatches(voxel_ts,1:numel(coordinates), ...
+            regr_matrix,norm_np,glmInterp,opts.glm_batch_voxels,opts.gpu);
 
         % Compose outputs
         lagmatrix   = lags(maxindex);
@@ -846,28 +778,6 @@ if opts.glm_model
         tmpLag = zeros([xx*yy*zz,1]);  tmpLag(coordinates,:) = tmp;
         tmpLag = reshape(tmpLag,[xx yy zz]);
 
-        % Stats at selected lag per voxel
-        SSE = zeros([1 size(wb_voxel_ts,1)]);
-        SST = zeros([1 size(wb_voxel_ts,1)]);
-        cT  = zeros([1 size(wb_voxel_ts,1)]);
-        for ii = 1:size(wb_voxel_ts,1)
-            jj = maxindex(ii);
-            A = regr_matrix(jj,:);
-            keep = ~isnan(A);
-            Xv = wb_voxel_ts(ii,keep);
-            if isempty(norm_np) || nnz(norm_np) == 0
-                tcoef = squeeze(regr_coef(jj,:,ii)); % [intercept, beta]
-                Y = tcoef(2)*A(keep) + tcoef(1);
-                cT(1,ii) = tcoef(2) ./ nanstd(Xv - Y);
-            else
-                tcoef = squeeze(regr_coef(jj,:,ii));
-                Xdes  = [ones(nnz(keep),1), norm_np(keep,:), A(keep)'];
-                Y     = Xdes * tcoef(:);
-                cT(1,ii) = tcoef(end) ./ nanstd(Xv - Y(:)');
-            end
-            SSE(1,ii) = (norm(Xv - Y(:)'))^2;
-            SST(1,ii) = (norm(Xv - mean(Xv)))^2;
-        end
         R2 = 1 - SSE ./ SST;
 
         cR2 = zeros([1 xx*yy*zz]); cSSE = zeros([1 xx*yy*zz]); cTstat = zeros([1 xx*yy*zz]);
@@ -913,32 +823,19 @@ if opts.glm_model
         if opts.cvr_maps
             disp('Generating lag-adjusted CVR maps based on GLM analysis');
             cCVR = zeros([1 xx*yy*zz]);
-            shifted_regr = NaN([length(coordinates), dyn*opts.interp_factor]);
-
-            % Use probe here (as in original)
-            regr_row = probe(:)';
-            for ii = 1:length(coordinates)
-                s = maxindex(ii); % voxel-specific lag choice
-                rr = circshift(regr_row, s);
-                if s > 0
-                    rr(1:s) = regr_row(1);
-                elseif s < 0
-                    rr(end+s+1:end) = regr_row(end);
-                end
-                shifted_regr(ii,:) = rr;
+            % Preserve the existing CVR shift convention based on the selected lag index.
+            shifts = unique(maxindex);
+            shifted = shiftGLMRegressors(probe(:)',shifts);
+            SSE = zeros(1,numel(coordinates));
+            SST = zeros(1,numel(coordinates));
+            cT  = zeros(1,numel(coordinates));
+            for k = 1:numel(shifts)
+                voxels = find(maxindex == shifts(k));
+                [~,beta,SSE(voxels),SST(voxels),cT(voxels)] = fitGLMLagBatches( ...
+                    voxel_ts,voxels,shifted(k,:),[],glmInterp,opts.glm_batch_voxels,false);
+                cCVR(coordinates(voxels)) = beta;
             end
 
-            regr_coef = zeros([2 length(coordinates)]);
-            parfor ii = 1:length(coordinates)
-                A = shifted_regr(ii,:);
-                B = wb_voxel_ts(ii,:);
-                keep = ~isnan(A);
-                A = A(keep); B = B(keep);
-                C = [ones([length(A) 1]) A(:)];
-                regr_coef(:,ii) = C \ B(:);
-            end
-
-            cCVR(1,coordinates) = regr_coef(2,:);
             cCVR(cCVR > 30)  = 0;
             cCVR(cCVR < -30) = 0;
             cCVR = reshape(cCVR, [xx yy zz]);
@@ -950,20 +847,6 @@ if opts.glm_model
             end
             maps.GLM.CVR.optiReg_cCVR = cCVR;
 
-            % Stats
-            SSE = zeros([1 size(wb_voxel_ts,1)]);
-            SST = zeros([1 size(wb_voxel_ts,1)]);
-            cT  = zeros([1 size(wb_voxel_ts,1)]);
-            parfor ii = 1:size(wb_voxel_ts,1)
-                A = shifted_regr(ii,:);
-                Xv = wb_voxel_ts(ii,:);
-                keep = ~isnan(A);
-                A = A(keep); Xv = Xv(keep);
-                Y = regr_coef(2,ii)*A(:) + regr_coef(1,ii);
-                cT(1,ii) = regr_coef(2,ii) ./ nanstd(Xv - Y(:)');
-                SSE(1,ii)= (norm(Xv - Y(:)'))^2;
-                SST(1,ii)= (norm(Xv - mean(Xv)))^2;
-            end
             R2 = 1 - SSE ./ SST;
 
             cR2 = zeros([1 xx*yy*zz]); cSSE = zeros([1 xx*yy*zz]);  cTstat = zeros([1 xx*yy*zz]);
@@ -990,14 +873,87 @@ if opts.glm_model
     disp('saving maps in .mat file');
     maps.newprobe = newprobe;
     save(fullfile(opts.resultsdir,'result_lagCVR_maps.mat'), 'maps');
-    try
-        warning('on');
-        warning('on', 'MATLAB:rankDeficientMatrix');
-        spmd
-            warning('on', 'MATLAB:rankDeficientMatrix');
-        end
-    catch
-    end
 end
 
+end
+
+function regressors = shiftGLMRegressors(probe, shifts)
+regressors = zeros(numel(shifts),numel(probe));
+for j = 1:numel(shifts)
+    lag = shifts(j);
+    shifted = circshift(probe,lag);
+    if lag > 0
+        shifted(1:lag) = probe(1);
+    elseif lag < 0
+        shifted(end+lag+1:end) = probe(end);
+    end
+    regressors(j,:) = shifted;
+end
+end
+
+function [winner,beta,SSE,SST,tStat] = fitGLMLagBatches(voxelTS, voxels, regressors, nuisance, interpFactor, batchSize, useGPU)
+% Fit one candidate at a time and retain only the selected fit per voxel.
+keep = ~isnan(regressors);
+if isempty(nuisance) || nnz(nuisance) == 0
+    nuisance = zeros(size(regressors,2),0);
+end
+designs = cell(size(regressors,1),1);
+for lag = 1:numel(designs)
+    frames = keep(lag,:);
+    designs{lag} = [ones(nnz(frames),1),nuisance(frames,:),regressors(lag,frames)'];
+end
+
+nVoxels = numel(voxels);
+winner = ones(1,nVoxels);
+beta = zeros(1,nVoxels);
+SSE = zeros(1,nVoxels);
+SST = zeros(1,nVoxels);
+tStat = zeros(1,nVoxels);
+for first = 1:batchSize:nVoxels
+    batch = first:min(first+batchSize-1,nVoxels);
+    rows = voxels(batch);
+    if isempty(interpFactor)
+        timeseries = voxelTS(rows,:).';
+    else
+        timeseries = zeros(size(regressors,2),numel(rows));
+        for k = 1:numel(rows)
+            timeseries(:,k) = interp(voxelTS(rows(k),:).',interpFactor);
+        end
+    end
+    if useGPU
+        deviceData = gpuArray(timeseries);
+    end
+    best = nan(1,numel(batch));
+    for lag = 1:numel(designs)
+        frames = keep(lag,:);
+        observed = timeseries(frames,:);
+        design = designs{lag};
+        if useGPU
+            coefficients = gather(design \ deviceData(frames,:));
+        else
+            coefficients = design \ observed;
+        end
+        fitted = design * coefficients;
+        centered = observed - mean(observed,1);
+        total = vecnorm(centered,2,1).^2;
+        if numel(designs) == 1
+            improve = true(1,numel(batch));
+        else
+            % Squared Pearson correlation between the observed and fitted columns.
+            centeredFit = fitted - mean(fitted,1);
+            r = sum(centered.*centeredFit,1)./(sqrt(total).*vecnorm(centeredFit,2,1));
+            score = r.^2;
+            score(score > 1) = 1;
+            improve = lag == 1 | score > best | (isnan(best) & ~isnan(score));
+            best(improve) = score(improve);
+        end
+        selected = batch(improve);
+        residual = observed(:,improve) - fitted(:,improve);
+        winner(selected) = lag;
+        beta(selected) = coefficients(end,improve);
+        SSE(selected) = vecnorm(residual,2,1).^2;
+        SST(selected) = total(improve);
+        tStat(selected) = beta(selected)./std(residual,0,1,'omitnan');
+    end
+end
 end

@@ -1,4 +1,6 @@
-function maps = fitHRF(mask, data, HRF_probe, HRFidx, HRFmeta, opts)
+function [maps, opts] = fitHRF(mask, data, HRF_probe, HRFidx, HRFmeta, opts)
+if nargin < 6, opts = struct(); end
+opts = seeVRInitOpts(opts);
 % fitHRF4 — Best-fit HRF with parameter VALUE maps (fast + block safe + saving)
 %
 % INPUTS
@@ -11,8 +13,7 @@ function maps = fitHRF(mask, data, HRF_probe, HRFidx, HRFmeta, opts)
 % Files are also saved to opts.hrfdir if opts.niiwrite==1
 %
 
-warning('off');
-global opts;
+warningCleanup = seeVRSuppressWarnings(); %#ok<NASGU>
 
 % ---------- defaults ----------
 if ~isfield(opts,'verbose'),        opts.verbose = 0; end
@@ -20,13 +21,10 @@ if ~isfield(opts,'prewhite'),       opts.prewhite = 0; end
 if ~isfield(opts,'interp_factor'),  opts.interp_factor = 1; end
 if ~isfield(opts,'include_linear'), opts.include_linear = 0; end
 if ~isfield(opts,'niiwrite'),       opts.niiwrite = 0; end
-if ~isfield(opts,'resultsdir') || isempty(opts.resultsdir), opts.resultsdir = pwd; end
 if ~isfield(opts,'block_sizeV') || isempty(opts.block_sizeV), opts.block_sizeV = 50000; end
 if ~isfield(opts,'mapDatatype') || isempty(opts.mapDatatype), opts.mapDatatype = 'single'; end
 
-opts.hrfdir = fullfile(opts.resultsdir,'HRF');
-if exist(opts.hrfdir,'dir') ~= 7, mkdir(opts.hrfdir); end
-
+opts = seeVRResultDir(opts,'hrfdir','HRF',false);
 % ---------- shapes & ROI ----------
 [x,y,z,Tdata] = size(data);
 [voxel_ts, coordinates] = grabTimeseries(double(data), logical(mask)); % V×Tdata
@@ -205,27 +203,26 @@ under_val_vol = zeros(1,x*y*z); under_val_vol(1,coordinates) = under_val; under_
 % ---------- save out ----------
 isExp = isfield(HRFmeta,'model') && strcmpi(HRFmeta.model,'exp');
 if opts.niiwrite
-    cd(opts.hrfdir);
     if isExp
-        niftiwrite(cast(HRF_index,opts.mapDatatype),'EXP_HRF_index',opts.info.map);
-        niftiwrite(cast(r2_vol,   opts.mapDatatype),'EXP_HRF_r2',   opts.info.map);
-        niftiwrite(cast(beta_vol, opts.mapDatatype),'EXP_HRF_beta', opts.info.map);
-        niftiwrite(cast(disp_val_vol,  opts.mapDatatype),'EXP_tau_value',    opts.info.map);
+        niftiwrite(cast(HRF_index,opts.mapDatatype),fullfile(opts.hrfdir,'EXP_HRF_index'),opts.info.map);
+        niftiwrite(cast(r2_vol,   opts.mapDatatype),fullfile(opts.hrfdir,'EXP_HRF_r2'),   opts.info.map);
+        niftiwrite(cast(beta_vol, opts.mapDatatype),fullfile(opts.hrfdir,'EXP_HRF_beta'), opts.info.map);
+        niftiwrite(cast(disp_val_vol,  opts.mapDatatype),fullfile(opts.hrfdir,'EXP_tau_value'),    opts.info.map);
         if isfield(HRFmeta,'use_onset') && HRFmeta.use_onset
-            niftiwrite(cast(onset_val_vol, opts.mapDatatype),'EXP_delay_value', opts.info.map);
+            niftiwrite(cast(onset_val_vol, opts.mapDatatype),fullfile(opts.hrfdir,'EXP_delay_value'), opts.info.map);
         end
     else
-        niftiwrite(cast(HRF_index,opts.mapDatatype),'GAMMA_HRF_index',opts.info.map);
-        niftiwrite(cast(r2_vol,   opts.mapDatatype),'GAMMA_HRF_r2',   opts.info.map);
-        niftiwrite(cast(beta_vol, opts.mapDatatype),'GAMMA_HRF_beta', opts.info.map);
+        niftiwrite(cast(HRF_index,opts.mapDatatype),fullfile(opts.hrfdir,'GAMMA_HRF_index'),opts.info.map);
+        niftiwrite(cast(r2_vol,   opts.mapDatatype),fullfile(opts.hrfdir,'GAMMA_HRF_r2'),   opts.info.map);
+        niftiwrite(cast(beta_vol, opts.mapDatatype),fullfile(opts.hrfdir,'GAMMA_HRF_beta'), opts.info.map);
 
-        niftiwrite(cast(onset_idx_vol,opts.mapDatatype),'GAMMA_onset_idx', opts.info.map);
-        niftiwrite(cast(disp_idx_vol, opts.mapDatatype),'GAMMA_disp_idx',  opts.info.map);
-        niftiwrite(cast(under_idx_vol,opts.mapDatatype),'GAMMA_under_idx', opts.info.map);
+        niftiwrite(cast(onset_idx_vol,opts.mapDatatype),fullfile(opts.hrfdir,'GAMMA_onset_idx'), opts.info.map);
+        niftiwrite(cast(disp_idx_vol, opts.mapDatatype),fullfile(opts.hrfdir,'GAMMA_disp_idx'),  opts.info.map);
+        niftiwrite(cast(under_idx_vol,opts.mapDatatype),fullfile(opts.hrfdir,'GAMMA_under_idx'), opts.info.map);
 
-        niftiwrite(cast(onset_val_vol,opts.mapDatatype),'GAMMA_onset_value', opts.info.map);
-        niftiwrite(cast(disp_val_vol, opts.mapDatatype),'GAMMA_disp_value',  opts.info.map);
-        niftiwrite(cast(under_val_vol,opts.mapDatatype),'GAMMA_under_value', opts.info.map);
+        niftiwrite(cast(onset_val_vol,opts.mapDatatype),fullfile(opts.hrfdir,'GAMMA_onset_value'), opts.info.map);
+        niftiwrite(cast(disp_val_vol, opts.mapDatatype),fullfile(opts.hrfdir,'GAMMA_disp_value'),  opts.info.map);
+        niftiwrite(cast(under_val_vol,opts.mapDatatype),fullfile(opts.hrfdir,'GAMMA_under_value'), opts.info.map);
     end
 else
     if isExp

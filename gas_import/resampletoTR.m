@@ -18,14 +18,19 @@
 function [resamp_time,resamp_data] = resampletoTR(TR,time,data)
 % this function resamples the "data" based on the "TR" given as input and
 % spits out the resampled time points and the corresponding data
-if iscolumn(time); else; time = time'; end
-if iscolumn(data); else; data = data'; end
+validateattributes(TR,{'numeric'},{'scalar','real','finite','positive'});
+validateattributes(time,{'numeric'},{'vector','real','finite','numel',numel(data)});
+validateattributes(data,{'numeric'},{'vector','real','finite'});
+time = time(:);
+data = data(:);
+if numel(time) < 2 || any(diff(time) <= 0)
+    error('seeVR:GasTimestamps','Gas timestamps must increase and contain at least two samples.');
+end
 
 ntime = time - time(1,1); %make the first time value correspond to 0
-start_time = ntime(1,1);
 end_time = ntime(end,1);
 
 %resample the data
-resamp_time = linspace(0,end_time,floor(end_time/TR)+1);
+resamp_time = (0:floor(end_time/TR))*TR;
 resamp_data = interp1(ntime,data,resamp_time); 
 end

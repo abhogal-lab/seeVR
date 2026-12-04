@@ -30,7 +30,7 @@
 %
 % denData: a denoised/smoothed version of the input data
 
-function denData = denoiseData(data, mask, opts)
+function [denData, opts] = denoiseData(data, mask, opts)
 % denoiseData: performs wavelet-based denoising (if available) or temporal smoothing
 %
 % data: 4D timeseries (X x Y x Z x T)
@@ -51,7 +51,8 @@ function denData = denoiseData(data, mask, opts)
 % - Falls back cleanly if Wavelet Toolbox (or required funcs) are missing.
 
 % -------------------- defaults / checks --------------------
-if nargin < 3 || isempty(opts), opts = struct(); end
+if nargin < 3, opts = struct(); end
+opts = seeVRInitOpts(opts);
 
 if ~isfield(opts,'wavelet'), opts.wavelet = 1; end
 if ~isfield(opts,'wdlevel'), opts.wdlevel = 3; end
@@ -93,11 +94,11 @@ if opts.wavelet
 
     if hasWaveletLicense && hasWavDenoiseFunc
         try
-            denData   = wavDenoise(data, mask, opts);
+            [denData, opts] = wavDenoise(data, mask, opts);
             didWavelet = true;
-        catch ME
+        catch
             warning('denoiseData:WaveletFailed', ...
-                'Wavelet path failed (%s). Falling back to smoothing.', ME.message);
+                'Wavelet denoising failed. Falling back to smoothing.');
             didWavelet = false;
         end
     else
@@ -127,34 +128,18 @@ if ~didWavelet
 end
 
 % -------------------- optional QC plot --------------------
-if opts.verbose
-    if ~isfield(opts,'TR') || isempty(opts.TR)
-        warning('denoiseData:MissingTR', ...
-            'opts.TR not provided; using sample index on x-axis for verbose plot.');
-        xdata = 1:t;
-        xlab  = 'time (frames)';
-    else
-        xdata = opts.TR:opts.TR:(opts.TR*t);
-        xlab  = 'time (s)';
-    end
-
-    figure; hold on;
-    plot(xdata, meanTimeseries(data,   mask), 'k', 'LineWidth', 2);
-    plot(xdata, meanTimeseries(denData,mask), 'c', 'LineWidth', 2);
-    title('noise removal');
-    ylabel('absolute signal'); xlabel(xlab);
-    legend('original','denoised/smoothed');
-    set(gcf, 'Units', 'pixels', 'Position', [200, 500, 600, 160]);
-    xlim([xdata(1) xdata(end)]);
-    hold off
-
-    % Save if requested
-    figName = 'denoiseData_QC.fig';
-    if isfield(opts,'figdir') && ~isempty(opts.figdir) && exist(opts.figdir,'dir')
-        saveas(gcf, fullfile(opts.figdir, figName));
-    else
-        saveas(gcf, fullfile(pwd, figName));
-    end
+if opts.verbose && (~isfield(opts,'plot_qc') || opts.plot_qc)
+    [time,label] = seeVRQCTime(t,opts);
+    fig = seeVRQCFigure(opts,'Noise removal');
+    ax = axes(fig);
+    plot(ax,time,meanTimeseries(data,mask),'Color',[0.18 0.21 0.24], ...
+        'LineWidth',1.6,'DisplayName','Original');
+    hold(ax,'on');
+    plot(ax,time,meanTimeseries(denData,mask),'--','Color',[0.11 0.42 0.43], ...
+        'LineWidth',1.7,'DisplayName','Denoised');
+    ylabel(ax,'Signal'); xlabel(ax,label);
+    legend(ax,'Location','best');
+    opts = seeVRExportQC(fig,opts,'denoiseData_QC');
 end
 
 denData = cast(denData, tf);

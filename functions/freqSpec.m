@@ -16,7 +16,9 @@
 % along with this program.  If not, see <https://www.gnu.org/licenses/>.
 %
 % *************************************************************************
-function[ fSpec, vmeanSpec, avgSpec, freq ] = freqSpec(data, mask, opts)
+function [fSpec, vmeanSpec, avgSpec, freq, opts] = freqSpec(data, mask, opts)
+if nargin < 3, opts = struct(); end
+opts = seeVRInitOpts(opts);
 % freqSpec calculates the frequency spectrum of a 4D timeseries for 
 % voxels defined by a 3D mask.
 %
@@ -37,12 +39,13 @@ function[ fSpec, vmeanSpec, avgSpec, freq ] = freqSpec(data, mask, opts)
 %                vLines      - (optional) vector of frequencies for vertical lines
 
 % Set default options if not provided
-global opts
 if ~isfield(opts, 'powerspec');    opts.powerspec = 0; end
 if ~isfield(opts, 'showplots');      opts.showplots = 0; end
 if ~isfield(opts, 'logtransform');   opts.logtransform = 0; end
 
 % Sampling frequency and Nyquist frequency
+seeVRRequireFields(opts,'TR',mfilename);
+validateattributes(opts.TR,{'numeric'},{'scalar','real','finite','positive'});
 Fs = 1 / opts.TR;
 max_freq = Fs/2;
 
@@ -60,13 +63,14 @@ end
 [x, y, z, N] = size(data);
 
 % Frequency vector for the half-spectrum
-freq = 0 : Fs/N : max_freq;
+[bins, doubleBins] = seeVRFrequencyBins(N);
+freq = (bins-1) * Fs/N;
 
 % --- Compute voxel-wise FFT ---
 % FFT along the time dimension for each voxel
 r_xdft = fft(voxels, [], 2);
 % Keep only the positive half of the spectrum
-r_xdft = r_xdft(:, 1:N/2+1);
+r_xdft = r_xdft(:,bins);
 
 % Convert FFT to either amplitude or power spectrum
 if opts.powerspec
@@ -75,7 +79,7 @@ else
     r_psdx = (1/(Fs*N)) * abs(r_xdft);
 end
 % Adjust the spectrum except for DC and Nyquist components
-r_psdx(2:end-1) = 2 * r_psdx(2:end-1);
+r_psdx(:,doubleBins) = 2 * r_psdx(:,doubleBins);
 
 % --- Compute average spectrum across voxels ---
 % This is the mean over voxel-wise spectra
@@ -87,25 +91,26 @@ averageTS = mean(voxels, 1);
 % FFT of the average time series
 avg_fft = fft(averageTS);
 % Retain only the positive half of the spectrum
-avg_fft = avg_fft(1:N/2+1);
+avg_fft = avg_fft(bins);
 if opts.powerspec
     avgSpec = (1/(Fs*N)) * abs(avg_fft).^2;
 else
     avgSpec = (1/(Fs*N)) * abs(avg_fft);
 end
-avgSpec(2:end-1) = 2 * avgSpec(2:end-1);
+avgSpec(doubleBins) = 2 * avgSpec(doubleBins);
 
 % --- Plotting ---
 if opts.showplots
-    figure; set(gcf, 'color', 'w');
-    hold on;
+    fig = seeVRQCFigure(opts,'Frequency spectrum');
+    ax = axes(fig);
+    hold(ax,'on');
     
     % Plot the two main spectra curves
     if opts.logtransform
-        h1 = plot(freq, log(vmeanSpec), 'LineWidth', 2, 'DisplayName', 'Mean voxel-wise spectrum (log)');
+        plot(ax,freq, log(vmeanSpec), 'Color',[0.14 0.40 0.43],'LineWidth', 1.7, 'DisplayName', 'Mean voxel-wise spectrum (log)');
         %h2 = plot(freq, log(avgSpec), 'LineWidth', 2, 'DisplayName', 'Spectrum of average signal (log)');
     else
-        h1 = plot(freq, vmeanSpec, 'LineWidth', 2, 'DisplayName', 'Mean voxel-wise spectrum');
+        plot(ax,freq, vmeanSpec, 'Color',[0.14 0.40 0.43],'LineWidth', 1.7, 'DisplayName', 'Mean voxel-wise spectrum');
        % h2 = plot(freq, avgSpec, 'LineWidth', 2, 'DisplayName', 'Spectrum of average signal');
     end
 
@@ -115,7 +120,7 @@ if opts.showplots
     
     % Plot vertical lines with custom colors and add them to the legend
     for i = 1:nLines
-        xline(opts.vLines(i), 'LineStyle', '--', 'LineWidth', 1.5, 'Color', lineColors(i,:), ...
+        xline(ax,opts.vLines(i), 'LineStyle', '--', 'LineWidth', 1.5, 'Color', lineColors(i,:), ...
             'DisplayName', sprintf('%.3f Hz', opts.vLines(i)));
     end
 
@@ -134,8 +139,9 @@ if opts.showplots
         end
     end
 
-    legend('show');
-    hold off;
+    xlabel(ax,'Frequency (Hz)');
+    legend(ax,'show','Location','best');
+    opts = seeVRExportQC(fig,opts,'spectrum',{'png','fig','svg'});
 end
 
 % --- Assign per-voxel spectrum into a 4D matrix ---
@@ -145,7 +151,4 @@ fSpec(coordinates, :) = r_psdx;
 fSpec = reshape(fSpec, [x, y, z, size(r_psdx,2)]);
 
 disp('Returning spectra for the mask region (NOT log-transformed)');
-saveas(gcf,fullfile(opts.figdir,'spectrum.png'))
-saveas(gcf,fullfile(opts.figdir,'pectrum.fig'))
-saveas(gcf,fullfile(opts.figdir,'spectrum.svg'))
 end

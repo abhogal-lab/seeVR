@@ -17,8 +17,11 @@
 
 function[BBBdata,yi yyi] = resampleGEN3(seqpath,TR,dyn,oversample)
 
-cd(seqpath); 
-traceFile =  ls('*bbb_mod*')
+seqpath = seeVRDirectory(seqpath,false);
+files = dir(fullfile(seqpath,'*bbb_mod*'));
+files = files(~[files.isdir]);
+if numel(files) ~= 1, error('seeVR:GasInput','Expected one breath-by-breath file in %s.',seqpath); end
+traceFile = files.name;
 
 %import BBB
 fileToRead = fullfile(seqpath,traceFile);

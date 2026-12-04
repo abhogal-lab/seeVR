@@ -18,9 +18,10 @@
 % *************************************************************************
 % This is a wrapper function which uses the wavelet toolbox to de-noise
 % input signals. For more information see the MATLAB wdenoise function.
-function [wdenData]  = wavDenoise(data, mask, opts)
+function [wdenData, opts] = wavDenoise(data, mask, opts)
+if nargin < 3, opts = struct(); end
+opts = seeVRInitOpts(opts);
 
-global opts;
 t = cputime;
 
 %discrete wavelet transform ideal for denoising
@@ -30,7 +31,7 @@ t = cputime;
 %3. threshold co-efficients and reconstruct the signal
 
 if isfield(opts,'family'); else opts.family = 'db4'; end
-if isfield(opts,'level'); else opts.wdlevel = 2; end
+if ~isfield(opts,'wdlevel') || isempty(opts.wdlevel), opts.wdlevel = 2; end
 if isfield(opts,'DenMeth'); else opts.DenMeth = 'UniversalThreshold'; end
 if isfield(opts,'ThreshRule'); else opts.ThreshRule = 'Hard'; end
 if isfield(opts,'NoEst'); else opts.NoEst = 'LevelIndependent'; end

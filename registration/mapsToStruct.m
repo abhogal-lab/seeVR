@@ -47,12 +47,11 @@
 % /seeVR/registration/elastix/parameter_files and can be optimized as
 % needed. See the elastix manual
 
-function [] = mapsToStruct(moveImg, moveMask, refImg, refMask, mapdir, opts)
-global opts
+function opts = mapsToStruct(moveImg, moveMask, refImg, refMask, mapdir, opts)
+if nargin < 6, opts = struct(); end
+opts = seeVRInitOpts(opts);
 
-try opts.elastixdir; catch
-    error('elastix directory not specified... specify path to elastix: opts.elastixdir = ADDPATH')
-end
+seeVRRequireFields(opts, 'elastixdir', mfilename);
 
 elastixroot = opts.elastixdir;
 elastixparam = fullfile(elastixroot, 'parameter_files')
@@ -106,12 +105,13 @@ disp(['path to reference image: ',refMask])
 %perform affine registration of func to anat
 
 % affine transformdir
-opts.affine_dir = fullfile(opts.resultsdir,'affineReg'); mkdir(opts.affine_dir);
+opts = seeVRResultDir(opts,'affine_dir','affineReg',true);
 disp(['moving to fixed transform saved in: ',opts.affine_dir]);
 
 disp('performing registration of moving to fixed image')
 
-[~, forward_transform, inverse_transform] = affineReg(moveImg, moveMask, refImg, refMask, param_af, opts.affine_dir, elastixrootOS);
+[~, forward_transform, inverse_transform, opts] = affineReg( ...
+    moveImg, moveMask, refImg, refMask, param_af, opts.affine_dir, opts);
 opts.affineTxParamFile = forward_transform;
 opts.inverseAffineTxParamFile = inverse_transform;
 
@@ -121,17 +121,16 @@ movefile(name1, name2)
 
 %apply transforms
 disp(['path to parameter maps: ',mapdir])
-dirinfo = dir(mapdir);
+dirinfo = dir(fullfile(seeVRDirectory(mapdir,false),'*.nii*'));
 
-opts.regOutput = fullfile(mapdir,'regOutput'); mkdir(opts.regOutput);
+opts.regOutput = seeVRDirectory(fullfile(mapdir,'regOutput'));
 disp(['transformed parameter maps will be saved in: ', opts.regOutput])
 
 %apply Tx
 for kk=1:size(dirinfo,1)
-    if dirinfo(kk).isdir
-    else
+    if ~dirinfo(kk).isdir && endsWith(dirinfo(kk).name,{'.nii','.nii.gz'})
         TxImg = fullfile(dirinfo(kk).folder,dirinfo(kk).name);
-        [~] = transformixReg(TxImg, opts.affineTxParamFile, opts.regOutput, elastixrootOS);
+        [~, opts] = transformixReg(TxImg, opts.affineTxParamFile, opts.regOutput, opts);
     end
 end
 

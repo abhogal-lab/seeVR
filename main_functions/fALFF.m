@@ -15,7 +15,9 @@
 % You should have received a copy of the GNU General Public License
 % along with this program.  If not, see <https://www.gnu.org/licenses/>.
 %
-function [ALFF_map, fALFF_map, rALFF_map, zALFF_map, zfALFF_map, zrALFF_map] = fALFF(data, mask, refmask, opts)
+function [ALFF_map, fALFF_map, rALFF_map, zALFF_map, zfALFF_map, zrALFF_map, opts] = fALFF(data, mask, refmask, opts)
+if nargin < 4, opts = struct(); end
+opts = seeVRInitOpts(opts);
 % fALFF - Computes ALFF, fALFF, and rALFF maps from 4D fMRI data.
 %
 % Usage:
@@ -65,44 +67,58 @@ function [ALFF_map, fALFF_map, rALFF_map, zALFF_map, zfALFF_map, zrALFF_map] = f
 %
 % See also: fft, meanTimeseries, grabTimeseries, saveImageData, niftiwrite
 
-global opts
+opts = seeVRResultDir(opts,'ALFFdir','ALFF',true);
+seeVRRequireFields(opts,{'TR','info'},mfilename);
+validateattributes(opts.TR,{'numeric'},{'scalar','real','finite','positive'});
+seeVRRequireFields(opts.info,'map',mfilename);
 data = double(data);
 temp_info = opts.info.map;
 temp_info.Datatype = 'double';
 
 if isfield(opts,'niiwrite') == 0, opts.niiwrite = 0; end
 if isfield(opts,'fpass') == 0, opts.fpass = [0.01 0.15]; end
-opts.ALFFdir = fullfile(opts.resultsdir,'ALFF'); mkdir(opts.ALFFdir);
+
 
 [xx, yy, zz, N] = size(data);
 Fs = 1 / opts.TR;
-dF = Fs / N;
-freq = 0:Fs/N:Fs/2;
-[Lowval, Lowidx] = min(abs(freq - opts.fpass(1)));
-[Highval, Highidx] = min(abs(freq - opts.fpass(2)));
+validateattributes(opts.fpass,{'numeric'},{'vector','numel',2,'real','finite','nonnegative','increasing'});
+if opts.fpass(2) > Fs/2
+    error('seeVR:InvalidPassband','The upper passband edge exceeds Nyquist (%g Hz).',Fs/2);
+end
+[bins, doubleBins] = seeVRFrequencyBins(N);
+freq = (bins-1)*Fs/N;
+[~, Lowidx] = min(abs(freq - opts.fpass(1)));
+[~, Highidx] = min(abs(freq - opts.fpass(2)));
 
 %% Compute reference region ALFF
 refdata = meanTimeseries(data, refmask);
 xdft = fft(refdata);
-xdft = xdft(1:N/2+1);
+xdft = xdft(bins);
 psdx = (abs(xdft).^2)/N;
-psdx(2:end-1) = 2*psdx(2:end-1);
+psdx(doubleBins) = 2*psdx(doubleBins);
 refALFF = sum(sqrt(psdx(Lowidx:Highidx)));  % reference ALFF for rALFF
 
 %% Voxel-wise ALFF
 [voxels, coordinates] = grabTimeseries(data, mask);
 xdft = fft(voxels, [], 2);
-xdft = xdft(:, 1:N/2+1);
+xdft = xdft(:,bins);
 psdx = (abs(xdft).^2)/N;
-psdx(:, 2:end-1) = 2 * psdx(:, 2:end-1);
+psdx(:,doubleBins) = 2 * psdx(:,doubleBins);
 
 vALFF = sum(sqrt(psdx(:, Lowidx:Highidx)), 2);  % raw ALFF
 fvALFF = sum(sqrt(psdx), 2);                   % full spectrum
 
-% Z-transformed values
-zALFF = (vALFF - mean(vALFF)) / std(vALFF);
-zfALFF = (vALFF ./ fvALFF - mean(vALFF ./ fvALFF)) / std(vALFF ./ fvALFF);
-zrALFF = (vALFF / refALFF - mean(vALFF / refALFF)) / std(vALFF / refALFF);
+% Undefined ratios and z scores remain NaN within the mask.
+if isempty(coordinates) || ~any(refmask(:))
+    error('seeVR:EmptyMask','ALFF requires a nonempty analysis and reference ROI.');
+end
+fvALFF(fvALFF == 0) = NaN;
+if refALFF == 0, refALFF = NaN; end
+fractionalALFF = vALFF ./ fvALFF;
+relativeALFF = vALFF ./ refALFF;
+zALFF = standardize(vALFF);
+zfALFF = standardize(fractionalALFF);
+zrALFF = standardize(relativeALFF);
 
 %% Initialize output maps
 mapSize = size(mask);
@@ -113,10 +129,10 @@ rALFF_map = zeros(mapSize);     zrALFF_map = zeros(mapSize);
 ALFF_map(coordinates)   = vALFF;
 zALFF_map(coordinates)  = zALFF;
 
-fALFF_map(coordinates)  = vALFF ./ fvALFF;
+fALFF_map(coordinates)  = fractionalALFF;
 zfALFF_map(coordinates) = zfALFF;
 
-rALFF_map(coordinates)  = vALFF / refALFF;
+rALFF_map(coordinates)  = relativeALFF;
 zrALFF_map(coordinates) = zrALFF;
 
 % Reshape to 3D
@@ -132,9 +148,14 @@ saveMap(ALFF_map, opts.ALFFdir, 'ALFF_map', temp_info, opts);
 saveMap(zALFF_map, opts.ALFFdir, 'zALFF_map', temp_info, opts);
 saveMap(fALFF_map, opts.ALFFdir, 'fALFF_map', temp_info, opts);
 saveMap(zfALFF_map, opts.ALFFdir, 'zfALFF_map', temp_info, opts);
-saveMap(rALFF_map, 'rALFF_map', temp_info, opts);
+saveMap(rALFF_map, opts.ALFFdir, 'rALFF_map', temp_info, opts);
 saveMap(zrALFF_map, opts.ALFFdir, 'zrALFF_map', temp_info, opts);
+end
 
+function z = standardize(values)
+spread = std(values,'omitnan');
+if spread == 0, spread = NaN; end
+z = (values - mean(values,'omitnan')) ./ spread;
 end
 
 

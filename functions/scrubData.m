@@ -43,7 +43,13 @@
 %
 % np0: nuisance signals with high correlation to input that are rejected
 %
-function [cleanData, np0, np1] = scrubData(data, mask, nuisance, probe, opts)
+function [cleanData, np0, np1, opts] = scrubData(data, mask, nuisance, probe, opts)
+if nargin < 5, opts = struct(); end
+opts = seeVRInitOpts(opts);
+if isfield(opts,'record_run') && opts.record_run
+    [cleanData, np0, np1, opts] = seeVRRecordAnalysis(mfilename,{data,mask,nuisance,probe},opts);
+    return
+end
 % scrubData2 — GLM-based nuisance removal (preserve probe effects)
 %
 % Inputs
@@ -61,8 +67,7 @@ function [cleanData, np0, np1] = scrubData(data, mask, nuisance, probe, opts)
 %   np0       : final nuisance regressors used
 %   np1       : rejected/high-correlation nuisance regressors (from prepNuisance)
 
-warning('off');
-global opts;
+warningCleanup = seeVRSuppressWarnings('MATLAB:rankDeficientMatrix'); %#ok<NASGU>
 
 % ---- Coerce types / shapes ----------------------------------------------
 tf = class(data);
@@ -75,143 +80,67 @@ else
     [nx, ny, T] = size(data); nz = 1;
     data = reshape(data, nx, ny, 1, T);
 end
-if any(size(mask) ~= [nx, ny, nz])
-    error('Mask size must match data spatial size.');
+if ~isequal([size(mask,1),size(mask,2),size(mask,3)],[nx,ny,nz]) || numel(mask) ~= nx*ny*nz
+    error('seeVR:MaskSize','Mask size must match data spatial size.');
 end
-
-% Ensure regressors are T×K (or empty)
-if ~isempty(probe)
-    probe = double(probe);
-    if size(probe,1) < size(probe,2), probe = probe'; end
-    if size(probe,1) ~= T, error('probe must have T rows.'); end
-else
-    probe = [];
+probe = seeVRTimeRows(probe,T,'probe');
+nuisance = seeVRTimeRows(nuisance,T,'nuisance');
+opts = seeVRApplyDefaults(opts,struct('niiwrite',false,'save_cleaned',false, ...
+    'save_qc_maps',true,'disperse_probe',false,'prep_nuisance',true,'plot_qc',true));
+if opts.save_cleaned || opts.save_qc_maps
+    seeVRRequireFields(opts,'info',mfilename);
+    if opts.save_cleaned, seeVRRequireFields(opts.info,'ts',mfilename); end
+    if opts.save_qc_maps, seeVRRequireFields(opts.info,'map',mfilename); end
+    opts = seeVRResultDir(opts);
 end
-if ~isempty(nuisance)
-    nuisance = double(nuisance);
-    if size(nuisance,1) < size(nuisance,2), nuisance = nuisance'; end
-    if size(nuisance,1) ~= T, error('nuisance must have T rows.'); end
-else
-    nuisance = [];
-end
-
-% ---- Defaults ------------------------------------------------------------
-if ~isfield(opts,'niiwrite'),       opts.niiwrite = 0;       end
-if ~isfield(opts,'save_cleaned'),   opts.save_cleaned = 0;   end
-if ~isfield(opts,'disperse_probe'), opts.disperse_probe = 0; end
-if ~isfield(opts,'prep_nuisance'),  opts.prep_nuisance = 1;  end
-if ~isfield(opts,'resultsdir'),     opts.resultsdir = pwd;   end
 
 % ---- Prepare nuisance (filtering, orthogonalization, etc.) --------------
 if opts.prep_nuisance && ~isempty(nuisance)
     disp('Preparing nuisance signals...');
-    [np0, np1] = prepNuisance(nuisance, probe, opts);   % user-provided helper
+    [np0, np1, opts] = prepNuisance(nuisance, probe, opts);
 else
     np0 = nuisance;
     np1 = [];
+    opts.nuisance_kept = 1:size(np0,2);
+    opts.nuisance_rejected = [];
+    opts.nuisance_column_labels = cellstr("Input " + (1:size(np0,2)));
 end
 
 % ---- Optional probe dispersion (kept compatible with your code) ---------
 if opts.disperse_probe && ~isempty(probe)
     disp('Adding dispersion terms to input probe');
-    [~,~,probe] = convHRF(probe, opts);  % user-provided helper
-    probe = probe';
+    banks = cell(1,size(probe,2));
+    for k=1:size(probe,2)
+        [~,bank,~,opts] = convHRF(probe(:,k),opts);
+        banks{k} = bank.';
+    end
+    probe = [banks{:}];
 end
 
 % ---- Extract masked time series -----------------------------------------
-[V_ts, coords] = grabTimeseries(data, mask);   % V × T
-V = size(V_ts,1);
-Y = V_ts.';                                    % T × V
-
-% ---- Build design and remove ONLY nuisance contribution ------------------
-% We use a full design with intercept + (optional) probe + nuisance,
-% but we subtract only the fitted nuisance part: (nuisance * beta_nuis).
-% This preserves probe effects and the intercept.
-if isempty(np0) && isempty(probe)
-    % Nothing to remove: return original data
-    Y_clean = Y;
-    beta_nuis = [];
-elseif isempty(np0)
-    % No nuisance -> nothing to remove; keep probe effects
-    D = [ones(T,1), probe];            % T×(1+Kp)
-    coef = D \ Y;                      % (1+Kp) × V
-    Y_clean = Y;                       % do not remove probe
-    beta_nuis = [];
-else
-    % With nuisance (and maybe probe)
-    if isempty(probe)
-        D = [ones(T,1), np0];          % T×(1+Kn)
-        coef = D \ Y;                   % (1+Kn) × V
-        beta_nuis = coef(2:end, :);     % Kn × V
-        nuis_contrib = np0 * beta_nuis; % T×V
-        Y_clean = Y - nuis_contrib;     % remove ONLY nuisance
-    else
-        D = [ones(T,1), probe, np0];    % T×(1+Kp+Kn)
-        coef = D \ Y;                   % (1+Kp+Kn) × V
-        % Nuisance betas are the LAST Kn rows (conditional on probe)
-        Kn = size(np0,2);
-        beta_nuis = coef(end-Kn+1:end, :);   % Kn × V
-        nuis_contrib = np0 * beta_nuis;      % T×V
-        Y_clean = Y - nuis_contrib;          % remove ONLY nuisance
-    end
+[V_ts, coords] = grabTimeseries(data, mask, 'finite');   % V × T
+if isempty(coords)
+    error('seeVR:EmptyMask','No usable time series in the analysis mask.');
+end
+Y = V_ts.';
+Y_clean = Y;
+if ~isempty(np0)
+    % Keep the intercept and protected probes. Subtract the nuisance fit only.
+    design = [ones(T,1),probe,np0];
+    coefficients = design \ Y;
+    Y_clean = Y - np0*coefficients(end-size(np0,2)+1:end,:);
 end
 
-% ---- Pack cleaned data back to volume -----------------------------------
-cleanData = zeros(nx*ny*nz, T);
-cleanData(coords, :) = Y_clean.';               % V×T
-cleanData = reshape(cleanData, [nx, ny, nz, T]);
-cleanData = cast(cleanData, tf);
+cleanData = zeros(nx*ny*nz,T);
+cleanData(coords,:) = Y_clean.';
+cleanData = reshape(cleanData,[nx,ny,nz,T]);
+if ismember(tf,{'single','double'}), cleanData = cast(cleanData,tf); end
+opts = seeVRNuisanceQC(opts,'Nuisance removal','scrub_data_nuisance_qc', ...
+    mean(Y,2),mean(Y_clean,2),probe,np0,np1,mean(Y-Y_clean,2),'Removed nuisance contribution', ...
+    opts.nuisance_column_labels(opts.nuisance_kept),opts.nuisance_column_labels(opts.nuisance_rejected));
 
-% ---- QC plots (best-effort) ---------------------------------------------
-try
-    limits = [1, T];
-    if isfield(opts,'figdir') && ~isempty(opts.figdir)
-        figdir = opts.figdir;
-    else
-        figdir = opts.resultsdir;
-    end
-    f = figure('visible','on');
-    tiledlayout(f, 4, 1, "Padding","compact", "TileSpacing","compact");
-
-    % Original mean
-    nexttile; 
-    plot(meanTimeseries(data,mask),'k'); 
-    xlim(limits);
-    title('Original mean (ROI)'); ylabel('a.u.')
-
-    % Probe(s)
-    nexttile;
-    if ~isempty(probe)
-        hold on; 
-        for k=1:size(probe,2), plot(probe(:,k)); end
-        hold off
-        title('Probe regressor(s)'); xlim(limits);
-    else
-        axis off; text(0.02,0.5,'No probe provided');
-    end
-
-    % Nuisance
-    nexttile;
-    if ~isempty(np0)
-        hold on; 
-        for k=1:size(np0,2), plot(np0(:,k)); end
-        hold off
-        title('Nuisance regressor(s)'); xlim(limits);
-    else
-        axis off; text(0.02,0.5,'No nuisance provided');
-    end
-
-    % Cleaned mean (plot together with original)
-    nexttile;
-    plot(meanTimeseries(data,mask),'k','DisplayName','Original'); hold on
-    plot(meanTimeseries(cleanData,mask),'r','DisplayName','Cleaned');
-    xlim(limits);
-    title('Original vs Cleaned mean (ROI)'); xlabel('time'); ylabel('a.u.')
-    legend('show','Location','best'); hold off
-
-    saveas(f, fullfile(figdir,'scrubData2.fig')); 
-catch
-    % ignore plotting errors in headless mode
+if isfield(opts,'record_capture') && opts.record_capture
+    opts.run_design = struct('protected_probe',probe,'kept_nuisance',np0,'rejected_nuisance',np1);
 end
 
 % ---- Optional saving of cleaned data ------------------------------------
@@ -241,7 +170,10 @@ euclid_map = reshape(euclid_map, [nx, ny, nz]);
 mape_map   = reshape(mape_map,   [nx, ny, nz]);
 
 % Save QC maps
-saveMap(cast(euclid_map, opts.mapDatatype), opts.resultsdir,'euclidean_distance',opts.info.map, opts);
-saveMap(cast(mape_map,   opts.mapDatatype), opts.resultsdir,'MAPE',opts.info.map, opts);
+if opts.save_qc_maps
+    opts = seeVRApplyDefaults(opts,struct('mapDatatype','single'));
+    saveMap(cast(euclid_map,opts.mapDatatype),opts.resultsdir,'euclidean_distance',opts.info.map,opts);
+    saveMap(cast(mape_map,opts.mapDatatype),opts.resultsdir,'MAPE',opts.info.map,opts);
+end
 
 end

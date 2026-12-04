@@ -16,7 +16,9 @@
 % along with this program.  If not, see <https://www.gnu.org/licenses/>.
 %
 % *************************************************************************
-function [bpData, bpMeanSignal] = bandpassfilt(data, mask, opts)
+function [bpData, bpMeanSignal, opts] = bandpassfilt(data, mask, opts)
+if nargin < 3, opts = struct(); end
+opts = seeVRInitOpts(opts);
 % bandpassfilt performs a bandpass filter on 4D input fMRI data within a given mask.
 %
 % Inputs:
@@ -30,12 +32,14 @@ function [bpData, bpMeanSignal] = bandpassfilt(data, mask, opts)
 % Outputs:
 % - bpData: bandpass-filtered dataset
 % - bpMeanSignal: mean filtered signal within the mask
-global opts
-warning('off');
 tic;
 
-if ~isfield(opts,'fpass')
-    opts.fpass = [0.000001 0.1164]; % default band: approx. 0.000001 - 0.1164 Hz
+seeVRRequireFields(opts,'TR',mfilename);
+validateattributes(opts.TR,{'numeric'},{'scalar','real','finite','positive'});
+opts = seeVRApplyDefaults(opts,struct('fpass',[0.000001 0.1164]));
+validateattributes(opts.fpass,{'numeric'},{'vector','numel',2,'finite','real','positive','increasing'});
+if opts.fpass(2) >= 1/(2*opts.TR)
+    error('seeVR:InvalidPassband','Filter edges must lie strictly inside (0, Nyquist).');
 end
 
 % Data dimensions
@@ -44,7 +48,8 @@ data = double(data);
 mask = double(mask);
 % Extract voxels within mask
 
-[voxels_ts, coordinates] = grabTimeseries(data, mask);
+[voxels_ts, coordinates] = grabTimeseries(data,mask,'finite');
+if isempty(coordinates), error('seeVR:EmptyMask','No finite time series in the filter ROI.'); end
 
 % Mean ROI time series
 mean_ts = mean(voxels_ts, 1);
@@ -55,11 +60,19 @@ Highf = opts.fpass(2);
 % Define Butterworth filter
 if license('test','signal_toolbox')
     if isfield(opts,'filter_order')
+        validateattributes(opts.filter_order,{'numeric'},{'scalar','integer','positive'});
         [b,a] = butter(opts.filter_order, 2*[Lowf, Highf]/Fs);
+        if N <= 3*(max(numel(b),numel(a))-1)
+            error('seeVR:ShortFilterSignal','Not enough frames for the requested filter order.');
+        end
     else
         % Automatically select optimal filter order (1 to 4)
-        SSres = zeros(1,4);
-        for order = 1:4
+        maxOrder = min(4,floor((N-1)/6));
+        if maxOrder < 1
+            error('seeVR:ShortFilterSignal','Filtering requires at least seven frames.');
+        end
+        SSres = zeros(1,maxOrder);
+        for order = 1:maxOrder
             [b_temp,a_temp] = butter(order, 2*[Lowf, Highf]/Fs);
             BP_temp = filtfilt(b_temp,a_temp,mean_ts);
             SSres(order) = sum((mean_ts - BP_temp).^2);
@@ -70,21 +83,28 @@ if license('test','signal_toolbox')
     end
 
     % Bandpass filter voxel time series
-    BP_V = zeros(size(voxels_ts));
+    BP_V = nan(size(voxels_ts));
+    failures = false(size(voxels_ts,1),1);
     parfor ii = 1:size(voxels_ts,1)
         try
         BP_V(ii,:) = filtfilt(b,a,voxels_ts(ii,:));
         catch
-            disp(['error voxel :', int2str(ii)])
-        BP_V(ii,:) = zeros(size(voxels_ts,2));
+            BP_V(ii,:) = NaN;
+            failures(ii) = true;
         end
     end
 else
     error('Signal Processing Toolbox is required for Butterworth filtering.');
 end
 
+opts.filter_failed_voxels = nnz(failures);
+opts.filter_excluded_voxels = nnz(mask)-numel(coordinates);
+if opts.filter_failed_voxels
+    warning('seeVR:VoxelFilterFailed','Filtering failed for %d voxels.',opts.filter_failed_voxels);
+end
 % Reconstruct filtered data
 bpData = zeros(xx*yy*zz, N);
+bpData(logical(mask(:)),:) = NaN;
 bpData(coordinates,:) = BP_V;
 bpData = reshape(bpData, [xx, yy, zz, N]);
 

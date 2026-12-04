@@ -33,25 +33,22 @@
 %
 % opts.norm_idx: this parameter is changed to reflect the selected baseline
 % start and end indices.
-function [ndata] = normTimeseries(data,mask,idx)
-global opts;
-
+function [ndata, opts] = normTimeseries(data,mask,idx,opts)
+if nargin < 3, idx = []; end
+if nargin < 4, opts = struct(); end
+opts = seeVRInitOpts(opts);
 mask = logical(mask);
-tf = class(data);
 data = double(data);
 
-switch nargin
-    case 2
-TS = meanTimeseries(data,mask);
-figure; plot(TS); title('Select start and end of baseline: 2 clicks'); 
-[idx,~] = ginput(2); idx = round(idx); %select points 
-close(gcf);
-    case 3
-        %do nothing since idx are provided
-end
+[idx, requested, interactive] = seeVRFrameRange(data,mask,idx, ...
+    'Select start and end of baseline',false,opts);
+opts.baseline_selection = struct('requested',requested,'frames',idx,'interactive',interactive);
 
-[voxel_ts coordinates] = grabTimeseries(data, mask);
+[voxel_ts, coordinates] = grabTimeseries(data,mask,'finite');
 bvoxel_ts = mean(voxel_ts(:,idx(1):idx(2)),2);
+invalid = ~isfinite(bvoxel_ts) | bvoxel_ts == 0;
+opts.baseline_invalid_voxels = nnz(invalid);
+bvoxel_ts(invalid) = NaN;
 
 %normalize signal
 switch ndims(data)

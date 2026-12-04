@@ -58,8 +58,7 @@ end
 
 % ---------- find or use user-specified slice range ---------------------
 if isempty(nzSlices)
-    sliceSum = squeeze(sum(sum(abs(v),1),2));
-    nzSlices = find(sliceSum > 0);
+    nzSlices = find(squeeze(any(any(isfinite(vol),1),2)));
 
     if isempty(nzSlices)
         warning('quickPlot:NoData', 'Volume contains no non‑zero voxels.');
@@ -106,9 +105,10 @@ else
 end
 
 % ----------------------------- plot ------------------------------------
+figureHeight = max(260,min(800,800*nRows/nCols));
 fig = figure('Color','k','InvertHardCopy','off', ...
              'Name','quickPlot','Units','pixels', ...
-             'Position',[100 100 800 800]);
+             'Position',[100 100 800 figureHeight]);
 
 t = tiledlayout(fig, nRows, nCols, 'Padding','compact', 'TileSpacing','compact');
 

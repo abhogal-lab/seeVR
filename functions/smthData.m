@@ -27,13 +27,14 @@
 % function; i.e. opts.spatialdim, opts.voxelsize, opts.filtWidth, opts.FWHM
 %
 % sdata: this is smoothed version of the input data
-function [sdata] = smthData(data, mask, opts)
+function [sdata, opts] = smthData(data, mask, opts)
+if nargin < 3, opts = struct(); end
+opts = seeVRInitOpts(opts);
 tf = class(data);
 mask = logical(mask);
 data = double(data);
 
-warning('off')
-global opts
+warningCleanup = seeVRSuppressWarnings(); %#ok<NASGU>
 
 if isfield(opts,'spatialdim'); else; opts.spatialdim = 2; end
 if isfield(opts,'filtWidth'); else; opts.filtWidth = 5; end %originally 7

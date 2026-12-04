@@ -36,8 +36,16 @@
 % independently
 %
 
-function [maps, tau_fits] = fitTau(probe, data, mask, opts)
-global opts
+function [maps, tau_fits, opts] = fitTau(probe, data, mask, opts)
+if nargin < 4, opts = struct(); end
+opts = seeVRInitOpts(opts);
+seeVRRequireFunctions(mfilename,{'lsqnonlin'});
+if isfield(opts,'record_run') && opts.record_run
+    [maps, tau_fits, opts] = seeVRRecordAnalysis(mfilename,{probe,data,mask},opts);
+    return
+end
+% Return an empty fitted-response output when saving is disabled.
+tau_fits = [];
 tic
 
 ty   = class(data);
@@ -57,7 +65,7 @@ if isfield(opts,'filloutliers');  else; opts.filloutliers = 1; end
 if isfield(opts,'medfilt_maps');  else; opts.medfilt_maps = 0; end
 if isfield(opts,'save_responses');else; opts.save_responses = 0; end
 
-opts.dynamicdir = fullfile(opts.resultsdir,'tau'); mkdir(opts.dynamicdir);
+opts = seeVRResultDir(opts,'dynamicdir','tau',true);
 savedir = opts.dynamicdir;
 [xx, yy, zz, dyn] = size(data);
 
@@ -229,10 +237,11 @@ if opts.refine_tau
         end
     end
 
-    b1_map = reshape(b1_vec, [xx yy zz]);
-    b2_map = reshape(b2_vec, [xx yy zz]);
-    b3_map = reshape(b3_vec, [xx yy zz]);
 end
+
+b1_map = reshape(b1_vec, [xx yy zz]);
+b2_map = reshape(b2_vec, [xx yy zz]);
+b3_map = reshape(b3_vec, [xx yy zz]);
 
 
 %% save maps and calculate stats
@@ -342,15 +351,19 @@ saveMap(mask.*(r.^2), savedir, 'expVariance_r2_map',   opts.info.map, opts);
 saveMap(mask.*tau_cvr_map, savedir, 'tau_corrected_CVR',    opts.info.map, opts);
 
 if opts.save_responses
-    try
     tau_fits = zeros(numel(mask), length(t));
     tau_fits(coordinates, :) = responseFits;
     tau_fits = reshape(tau_fits, [xx, yy, zz, length(t)]);
-    saveMap(cast(tau_fits, opts.info.ts.Datatype), savedir, 'tau_fits', opts.info.ts, opts);
     maps.fitted_responses = tau_fits;
-    clear tau_fits
+
+    try
+        responseInfo = opts.info.ts;
+        responseInfo.ImageSize(4) = numel(t);
+        responseInfo.PixelDimensions(4) = opts.TR / opts.interp_factor;
+        responseInfo.TimeUnits = 'Second';
+        saveMap(cast(tau_fits, responseInfo.Datatype), savedir, 'tau_fits', responseInfo, opts);
     catch
-        disp('error: confirm length of data matches info/header')
+        warning('seeVR:SaveTauResponsesFailed','Could not save fitted responses in "%s".',savedir);
     end
 end
 

@@ -28,40 +28,29 @@
 % corrvec_CO2: the temporally resampled (to opts.TR) end-expired CO2 traces
 %
 % corrvec_O2: the temporally resampled (to opts.TR) end-expired O2 traces
-function [corrvec_CO2 corrvec_O2] = loadRAMRgen3(opts)
-global opts
-if isfield(opts,'figdir')
-else
-        disp('opts.figdir not specified... saving results in opts.savedir folder')
-        opts.figdir = opts.savedir;
-end
-    
-if isfield(opts,'seqpath')
-    try
-        disp('opts.seqpath specified... attempting to load traces')
-        cd(opts.seqpath)
-        oversample = 1;
-        [BBBdata corrvec_CO2 corrvec_O2] = resampleGEN3(opts.seqpath,opts.TR,opts.dyn,oversample)
-        %import RAW
-        rawFile = ls('*raw*')
-        raw = importRAW(rawFile);
-        
-        %plot time versus BBB, raw is: 1)time, 2)Pmouth, 3)Pdelay, 4)PCO2, 5)PO2
-        figure;
-        sz = 140;
-        plot(table2array(raw(:,1)),table2array(raw(:,4)),'k', 'LineWidth', 0.5); hold on;
-        scatter(BBBdata.data(:,1),BBBdata.data(:,2),sz, 'm.');
-        figure; %O2
-        sz = 140;
-        plot(table2array(raw(:,1)),table2array(raw(:,5)),'k', 'LineWidth', 0.5); hold on
-        scatter(BBBdata.data(:,1),BBBdata.data(:,3),sz, 'c.');
-        saveas(gcf,[opts.figdir,'endtidal_data.fig']);
-    catch
-        error('check path to RAMR-GEN3 breathing traces')
+function [corrvec_CO2, corrvec_O2, opts] = loadRAMRgen3(opts)
+if nargin < 1, opts = struct(); end
+opts = seeVRApplyDefaults(opts,struct('plot_qc',true));
+seeVRRequireFields(opts,{'seqpath','TR','dyn'},mfilename);
+opts.seqpath = seeVRDirectory(opts.seqpath,false);
+[breaths,corrvec_CO2,corrvec_O2] = resampleGEN3(opts.seqpath,opts.TR,opts.dyn,1);
+if opts.plot_qc
+    files = dir(fullfile(opts.seqpath,'*raw*'));
+    files = files(~[files.isdir]);
+    if numel(files) ~= 1
+        error('seeVR:GasInput','Expected one raw trace file in %s.',opts.seqpath);
     end
-else
-    error('please specify opts.seqpath --> pointing to RAMR-GEN3 raw/bbb files')
+    raw = importRAW(fullfile(files.folder,files.name));
+    fig = seeVRQCFigure(opts,'Measured and end-tidal gas traces');
+    layout = tiledlayout(fig,2,1,'TileSpacing','compact','Padding','compact');
+    for k=1:2
+        ax = nexttile(layout);
+        plot(ax,raw{:,1},raw{:,k+3},'Color',[0.33 0.39 0.43],'LineWidth',1.2);
+        hold(ax,'on');
+        scatter(ax,breaths.data(:,1),breaths.data(:,k+1),14,[0.11 0.42 0.43],'filled');
+        if k == 1, ylabel(ax,'CO₂'); else, ylabel(ax,'O₂'); end
+    end
+    xlabel(layout,'Source time');
+    opts = seeVRExportQC(fig,opts,'endtidal_data');
 end
-
 end
-

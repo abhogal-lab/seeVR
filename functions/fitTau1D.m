@@ -29,9 +29,11 @@
 %   opts.useDelay  : if true  -> fit delay (4 params: scale,tau,offset,delay)
 %                    if false -> no delay term (3 params: scale,tau,offset)
 %
-function [y_fit, b] = fitTau1D(probe, ts, opts)
+function [y_fit, b, opts] = fitTau1D(probe, ts, opts)
 
-    global opts   %#ok<GVMIS>  % keep for backwards compatibility
+    if nargin < 3, opts = struct(); end
+    opts = seeVRInitOpts(opts);
+
 
     ts = double(ts);
     if iscolumn(probe); probe = probe'; end
@@ -122,6 +124,8 @@ function [y_fit, b] = fitTau1D(probe, ts, opts)
 
     fprintf('fitTau1D: scale = %.4g, tau = %.4g\n', scaleFit, tauFit);
 
+    if isfield(opts,'plot_qc') && ~opts.plot_qc, return; end
+
     % === BUILD SCALED PROBE FOR DISPLAY ====================================
     if opts.useDelay
         % Use the delayed probe actually used in the model
@@ -136,11 +140,11 @@ function [y_fit, b] = fitTau1D(probe, ts, opts)
     probe_scaled = rescale(probe_used, minVal, maxVal);
 
     % === PLOT ==============================================================
-    figure;
+    fig = seeVRQCFigure(opts,'Response fit');
     hold on;
-    plot(t, ts,          'r-',  'LineWidth',1.4); % Observed data
-    plot(t, y_fit,       'b-',  'LineWidth',1.4); % Fitted model
-    plot(t, probe_scaled,'g--', 'LineWidth',1.2); % Scaled (and delayed) probe
+    plot(t,ts,'Color',[0.18 0.21 0.24],'LineWidth',1.6); % Observed data
+    plot(t,y_fit,'--','Color',[0.11 0.42 0.43],'LineWidth',1.7); % Fitted model
+    plot(t,probe_scaled,':','Color',[0.65 0.36 0.11],'LineWidth',1.2); % Scaled (and delayed) probe
     hold off;
     legend('Observed Data','Fitted Model','Scaled Probe','Location','best');
     xlabel('Time (s)');
@@ -153,6 +157,7 @@ function [y_fit, b] = fitTau1D(probe, ts, opts)
         title(sprintf('Observed vs. Fitted Model  (scale = %.3g, tau = %.3g, delay = 0)', ...
               scaleFit, tauFit));
     end
+    opts = seeVRExportQC(fig,opts,'response_fit');
 end
 
 % === HELPER: shift probe by delay (seconds) using circular shift ==========

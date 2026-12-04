@@ -16,7 +16,7 @@
 % along with this program.  If not, see <https://www.gnu.org/licenses/>.
 %
 
-function [cleanData, res_ts, resData] = genGS(data, mask, nuisance, probe, opts)
+function [cleanData, res_ts, resData, opts] = genGS(data, mask, nuisance, probe, opts)
 % genGS — GLM-based residualization to make a "pseudo resting-state" scan
 %
 % Inputs:
@@ -70,12 +70,12 @@ function [cleanData, res_ts, resData] = genGS(data, mask, nuisance, probe, opts)
 %   can become numerically unstable if regressors are not centered, scaled,
 %   or are poorly conditioned.
 
-warning('off');  % quiet rank warnings from \ if any
+warningCleanup = seeVRSuppressWarnings( ...
+    'MATLAB:rankDeficientMatrix'); %#ok<NASGU>
 
 % ---- Defaults -------------------------------------------------------------
-if nargin < 5 || isempty(opts)
-    opts = struct;
-end
+if nargin < 5, opts = struct(); end
+opts = seeVRInitOpts(opts);
 
 % New preferred option
 if ~isfield(opts,'residual_mode') || isempty(opts.residual_mode)
@@ -144,37 +144,12 @@ end
 
 mask = logical(mask);
 
-% Allow 2D mask when data is nx × ny × T
-if nz == 1 && isequal(size(mask), [nx, ny])
-    mask = reshape(mask, nx, ny, 1);
+if ~isequal([size(mask,1),size(mask,2),size(mask,3)],[nx,ny,nz]) || numel(mask) ~= nx*ny*nz
+    error('seeVR:MaskSize','Mask size must match spatial size of data.');
 end
-
-if ~isequal(size(mask), [nx, ny, nz])
-    error('Mask size must match spatial size of data.');
-end
-
-if ~any(mask(:))
-    error('Mask is empty.');
-end
-
-% Ensure probe/nuisance are T×K or empty
-if ~isempty(probe)
-    if size(probe,1) < size(probe,2)
-        probe = probe';
-    end
-    if size(probe,1) ~= T
-        error('probe must have T rows.');
-    end
-end
-
-if ~isempty(nuisance)
-    if size(nuisance,1) < size(nuisance,2)
-        nuisance = nuisance';
-    end
-    if size(nuisance,1) ~= T
-        error('nuisance must have T rows.');
-    end
-end
+if ~any(mask(:)), error('seeVR:EmptyMask','Mask is empty.'); end
+probe = seeVRTimeRows(probe,T,'probe');
+nuisance = seeVRTimeRows(nuisance,T,'nuisance');
 
 % ---- Build combined regressor matrix -------------------------------------
 if ~isempty(probe) && ~isempty(nuisance)
@@ -301,94 +276,13 @@ if originalWas3D
     resData   = reshape(resData,   [nx, ny, T]);
 end
 
-% ---- Optional plotting ----------------------------------------------------
-try
-    if isfield(opts,'resultsdir') && ~isempty(opts.resultsdir)
-        figdir = opts.resultsdir;
-    elseif isfield(opts,'figdir') && ~isempty(opts.figdir)
-        figdir = opts.figdir;
-    else
-        figdir = pwd;
-    end
-
-    if ~exist(figdir, 'dir')
-        mkdir(figdir);
-    end
-
-    limits = [1, T];
-
-    f = figure('visible','on');
-    tiledlayout(f, 4, 1, "Padding","compact","TileSpacing","compact");
-
-    % Original mean
-    nexttile;
-    plot(mean(V_ts,1,'omitnan'),'k');
-    xlim(limits);
-    title('Original mean signal ROI');
-    ylabel('a.u.')
-
-    % Probe(s)
-    if ~isempty(probe)
-        nexttile;
-        hold on
-        for k = 1:size(probe,2)
-            plot(probe(:,k));
-        end
-        xlim(limits);
-        title('Probe regressor(s)');
-        ylabel('a.u.')
-    else
-        nexttile;
-        axis off;
-        text(0.02,0.5,'No probe provided');
-    end
-
-    % Nuisance
-    if ~isempty(nuisance)
-        nexttile;
-        hold on
-        for k = 1:size(nuisance,2)
-            plot(nuisance(:,k));
-        end
-        xlim(limits);
-        title('Nuisance regressor(s)');
-        ylabel('a.u.')
-    else
-        nexttile;
-        axis off;
-        text(0.02,0.5,'No nuisance provided');
-    end
-
-    % Cleaned residual mean
-    nexttile;
-    plot(res_ts,'k');
-    xlim(limits);
-
-    switch opts.residual_mode
-        case 'centered'
-            ttl = 'Cleaned residual mean ROI centered';
-
-        case 'baseline'
-            switch lower(opts.baseline_method)
-                case {'global_mean','mean','full_mean'}
-                    ttl = 'Cleaned residual mean ROI with global voxel-wise baseline restored';
-                case {'first_percent','first_pct','initial_percent'}
-                    ttl = sprintf('Cleaned residual mean ROI with first %.1f%% baseline restored', opts.baseline_percent);
-                case {'first_n','initial_n'}
-                    ttl = sprintf('Cleaned residual mean ROI with first %d-point baseline restored', numel(baseline_idx));
-                otherwise
-                    ttl = 'Cleaned residual mean ROI with voxel-wise baseline restored';
-            end
-    end
-
-    title(ttl);
-    xlabel('time');
-    ylabel('a.u.')
-
-    saveas(f, fullfile(figdir,'residual_signal.fig'));
-
-catch
-    % plotting is best-effort; ignore failures in headless/batch
+[opts,~] = seeVRNuisanceQC(opts,'Residual signal','residual_signal', ...
+    mean(V_ts,1,'omitnan'),res_ts,probe,nuisance,[],mean(E,2,'omitnan'), ...
+    'Centered residual');
+if opts.save_output || opts.save_residual
+    seeVRRequireFields(opts,'info',mfilename);
+    seeVRRequireFields(opts.info,'ts',mfilename);
+    opts = seeVRResultDir(opts);
 end
 
 % ---- Optional saving ------------------------------------------------------

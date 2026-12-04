@@ -28,38 +28,34 @@
 % gmmModel: The fitted Gaussian Mixture Model
 
 
-function [clusteredVolume, posteriorProbs, gmmModel] = gmm_cluster_maps(maps, numClusters, opts)
-
-% Get dimensions of the 3D maps
-global opts;
-
-[xDim, yDim, zDim] = size(maps{1});
-numMaps = length(maps);
-
-% Reshape the 3D maps into a 2D matrix (each row is a voxel, each column is a feature)
-featureMatrix = zeros(xDim * yDim * zDim, numMaps);
-for i = 1:numMaps
-    featureMatrix(:, i) = reshape(maps{i}, [], 1);
+function [clusteredVolume, posteriorProbs, gmmModel, opts] = gmm_cluster_maps(maps, numClusters, opts)
+if nargin < 3, opts = struct(); end
+opts = seeVRInitOpts(opts);
+if isfield(opts,'record_run') && opts.record_run
+    if ~isfield(opts,'cluster_rng_state'), opts.cluster_rng_state = rng; end
+    [clusteredVolume, posteriorProbs, gmmModel, opts] = seeVRRecordAnalysis(mfilename,{maps,numClusters},opts);
+    return
 end
 
-% Remove any NaN or Inf values that may corrupt clustering
-validIdx = all(~isnan(featureMatrix), 2) & all(~isinf(featureMatrix), 2);
-validFeatures = featureMatrix(validIdx, :);
-
-% Perform Gaussian Mixture Model clustering on the valid features
-gmmModel = fitgmdist(validFeatures, numClusters, 'Replicates', 5, 'RegularizationValue', 1e-6);
-
-% Get the posterior probabilities and cluster indices
-[clusterIdx, posteriorProbs] = cluster(gmmModel, validFeatures);
-
-% Initialize the output volume with NaNs
-clusteredVolume = NaN(xDim * yDim * zDim, 1);
-clusteredVolume(validIdx) = clusterIdx;
-
-% Reshape clusteredVolume back to 3D
-clusteredVolume = reshape(clusteredVolume, [xDim, yDim, zDim]);
-
-saveMap(clusteredVolume, opts.resultsdir,['gmmClusterMap_',int2str(numClusters),'_clusters'],opts.info.map, opts);
-
-
+opts = seeVRApplyDefaults(opts,struct('replicates',5,'regularization',1e-6));
+seeVRRequireFunctions(mfilename,{'fitgmdist'});
+seeVRRequireFields(opts,'info',mfilename);
+seeVRRequireFields(opts.info,'map',mfilename);
+[features,valid,shape,opts,restoreRNG] = seeVRClusterInputs(maps,numClusters,opts); %#ok<ASGLU>
+if ~isequal(opts.info.map.ImageSize(1:numel(shape)),shape)
+    error('seeVR:ClusterGeometry','Output metadata must match the feature-map grid.');
+end
+gmmModel = fitgmdist(double(features),numClusters,'Replicates',opts.replicates, ...
+    'RegularizationValue',opts.regularization);
+[labels,posteriorProbs] = cluster(gmmModel,double(features));
+opts.cluster_backend = 'cpu';
+clusteredVolume = nan(shape);
+clusteredVolume(valid) = labels;
+if isfield(opts,'record_capture') && opts.record_capture
+    opts.run_design = struct('cluster_means',gmmModel.mu,'covariances',gmmModel.Sigma, ...
+        'component_proportions',gmmModel.ComponentProportion,'analysis_mask',reshape(valid,shape));
+end
+opts = seeVRResultDir(opts,'','',true);
+saveMap(clusteredVolume,opts.resultsdir,sprintf('gmmClusterMap_%d_clusters',numClusters), ...
+    seeVRNiftiInfo(clusteredVolume,opts.info.map),opts);
 end

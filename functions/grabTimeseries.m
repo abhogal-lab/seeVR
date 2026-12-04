@@ -28,47 +28,31 @@
 %
 % coordinates: a tall array of spatial coordinates associated with each
 % voxel timeseries
-function [voxel_ts, coordinates] = grabTimeseries(data, mask)
-tf = class(data); 
-
-switch ndims(data)
-    case 4
-[x,y,z,dyn] = size(data); 
-mask = logical(mask(:));
-coordinates = find(mask); 
-%disp('grabbing timeseries (4D) at each voxel')
-clean_voxel_ts=zeros([length(coordinates) dyn]);
-data = reshape(data,[x*y*z dyn]);
-clean_voxel_ts = data(coordinates,:);
-clean_voxel_ts(clean_voxel_ts == 0) = NaN;
-voxel_ts = clean_voxel_ts;
-%remove NaN rows
-voxel_ts(any(isnan(clean_voxel_ts(:,1)), 2), :) = [];
-coordinates(any(isnan(clean_voxel_ts(:,1)), 2), :) = [];
-%remove Inf rows
-coordinates(any(isinf(voxel_ts), 2), :) = [];
-voxel_ts(any(isinf(voxel_ts), 2), :) = [];
-voxel_ts = cast(voxel_ts,tf); coordinates = cast(coordinates,tf);
-
-    case 3
-[x,y,dyn] = size(data);
-mask = logical(mask(:));
-coordinates = find(mask); 
-%disp('grabbing timeseries (3D) at each voxel')
-
-clean_voxel_ts=zeros([length(coordinates) dyn]);
-data = reshape(data,[x*y dyn]);
-clean_voxel_ts = data(coordinates,:);
-clean_voxel_ts(clean_voxel_ts == 0) = NaN;
-voxel_ts = clean_voxel_ts;
-%remove NaN rows
-voxel_ts(any(isnan(clean_voxel_ts(:,1)), 2), :) = [];
-coordinates(any(isnan(clean_voxel_ts(:,1)), 2), :) = [];
-%remove Inf rows
-coordinates(any(isinf(voxel_ts), 2), :) = [];
-voxel_ts(any(isinf(voxel_ts), 2), :) = [];
-voxel_ts = cast(voxel_ts,tf); coordinates = cast(coordinates,tf);
+function [voxel_ts, coordinates] = grabTimeseries(data, mask, policy)
+% Keep linear indices as doubles, independently of image datatype.
+% Legacy screening excludes first-frame zeros and replaces later missing samples.
+% Finite screening preserves valid zeros and excludes any nonfinite trace.
+if nargin < 3, policy = 'legacy'; end
+validateattributes(data,{'numeric'},{'real','nonempty'});
+if ~ismember(ndims(data),[3 4])
+    error('seeVR:TimeseriesDimensions','Expected X-by-Y-by-time or X-by-Y-by-Z-by-time data.');
 end
-voxel_ts(isnan(voxel_ts)) = 0;
-voxel_ts(isinf(voxel_ts)) = 0;
+frames = size(data,ndims(data));
+if numel(mask) ~= numel(data)/frames
+    error('seeVR:MaskSize','Mask size must match the spatial dimensions of the data.');
+end
+coordinates = find(isfinite(mask(:)) & mask(:) ~= 0);
+flat = reshape(data,[],frames);
+voxel_ts = flat(coordinates,:);
+switch policy
+    case 'legacy'
+        valid = isfinite(voxel_ts(:,1)) & voxel_ts(:,1) ~= 0 & ~any(isinf(voxel_ts),2);
+        voxel_ts(isnan(voxel_ts)) = 0;
+    case 'finite'
+        valid = all(isfinite(voxel_ts),2);
+    otherwise
+        error('seeVR:MissingSamplePolicy','Unknown voxel screening policy: %s',policy);
+end
+coordinates = coordinates(valid);
+voxel_ts = voxel_ts(valid,:);
 end

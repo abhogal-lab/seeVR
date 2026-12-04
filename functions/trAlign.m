@@ -47,6 +47,9 @@ if nargin && ischar(varargin{1})
     gui_State.gui_Callback = str2func(varargin{1});
 end
 
+if isempty(gui_State.gui_Callback) && nargin >= 3 && isstruct(varargin{end})
+    varargin{end} = seeVRApplyDefaults(varargin{end},struct('export_to_base',nargout == 0));
+end
 if nargout
     [varargout{1:nargout}] = gui_mainfcn(gui_State, varargin{:});
 else
@@ -88,14 +91,7 @@ end
 
 handles.output = hObject;
 
-% Figure directory
-if isfield(handles.opts, 'figdir')
-    handles.figdir = handles.opts.figdir;
-elseif isfield(handles.opts, 'savedir')
-    handles.figdir = handles.opts.savedir;
-else
-    handles.figdir = pwd;
-end
+handles.opts = seeVRApplyDefaults(handles.opts,struct('plot_qc',true,'export_to_base',false));
 
 handles.dyn   = numel(handles.TS);       % TS length is ground truth
 handles.xdata = 1:handles.dyn;
@@ -272,7 +268,7 @@ function varargout = trAlign_OutputFcn(hObject, eventdata, handles)
 % Now optionally return aligned and extended probes, in addition
 % to still exporting to base in pushbutton1_Callback.
 
-if isempty(handles)
+if isempty(handles) || (nargout > 1 && ~isfield(handles,'accepted'))
     % User closed manually
     for k = 1:nargout
         varargout{k} = [];
@@ -311,7 +307,9 @@ elseif nargout >= 1
             varargout{4} = [];
         end
     end
+    if nargout >= 5, varargout{5} = handles.opts; end
 end
+if nargout ~= 1 && isgraphics(hObject), delete(hObject); end
 
 
 % --- Executes on slider movement.
@@ -423,79 +421,45 @@ end
 % --- Executes on button press in pushbutton1.
 function pushbutton1_Callback(hObject, eventdata, handles)
 
-% Export aligned traces & offset to base workspace (keep original behaviour)
-assignin('base', 'offset',  handles.offset);
-assignin('base', 'probe1',  handles.probe1);
-
-if handles.varCheck > 3 && isfield(handles,'probe2')
-    assignin('base', 'probe2', handles.probe2);
+handles.accepted = true;
+handles.opts = seeVRResultDir(handles.opts);
+[time,label] = seeVRQCTime(handles.dyn,handles.opts);
+alignment = struct('offset_frames',handles.offset,'start_frame',handles.st, ...
+    'reference_frames',handles.dyn,'lag_frames',handles.stPt + handles.offset, ...
+    'sign_convention','Positive offset moves the source window later', ...
+    'probe1',handles.probe1,'probe2',[]);
+if isfield(handles,'probe2'), alignment.probe2 = handles.probe2; end
+handles.opts.alignment = rmfield(alignment,{'probe1','probe2'});
+handles.opts.alignment_file = fullfile(handles.opts.resultsdir,'trace_alignment.mat');
+save(handles.opts.alignment_file,'alignment');
+if handles.opts.export_to_base
+    assignin('base','offset',handles.offset);
+    for k=1:4
+        field = sprintf('probe%d',k);
+        if isfield(handles,field), assignin('base',field,handles.(field)); end
+    end
 end
 
-% Also export extended probes (±5% extra)
-if isfield(handles,'probe3')
-    assignin('base', 'probe3', handles.probe3);
+if handles.opts.plot_qc
+    fig = seeVRQCFigure(handles.opts,'Accepted trace alignment');
+    layout = tiledlayout(fig,2+~isempty(alignment.probe2),1,'TileSpacing','compact','Padding','compact');
+    title(layout,sprintf('Accepted alignment | Offset %+d volumes',handles.offset));
+    ax = nexttile(layout);
+    plot(ax,time,handles.TS_sm,'Color',[0.18 0.21 0.24],'LineWidth',1.6);
+    ylabel(ax,'Reference signal');
+    ax = nexttile(layout);
+    plot(ax,time,alignment.probe1,'Color',[0.11 0.42 0.43],'LineWidth',1.6);
+    ylabel(ax,'Primary probe');
+    if ~isempty(alignment.probe2)
+        ax = nexttile(layout);
+        plot(ax,time,alignment.probe2,'Color',[0.65 0.36 0.11],'LineWidth',1.6);
+        ylabel(ax,'Secondary probe');
+    end
+    xlabel(ax,label);
+    handles.opts = seeVRExportQC(fig,handles.opts,'trace_alignment');
 end
-if isfield(handles,'probe4')
-    assignin('base', 'probe4', handles.probe4);
-end
-
-% Decide number of summary plots based on presence of passenger probe
-if handles.varCheck > 3 && isfield(handles,'probe2')
-    nrplots = 3;
-else
-    nrplots = 1;
-end
-
-xdata = 1:numel(handles.TS_sm);
-
-% Diagnostic figure with alignment summary
-figure(11); clf;
-
-if nrplots == 3
-    % 1) main probe vs TS
-    subplot(nrplots,1,1);
-    [ax,h1,h2] = plotyy(xdata, handles.probe1, xdata, handles.TS_sm);
-    set(h1,'Color','m'); set(h2,'Color','k');
-    set(ax,'XLim',[0 handles.dyn]);
-    set(ax(1),'YColor','m'); set(ax(2),'YColor','k');
-    xlabel('scan number'); ylabel('probe');
-    title('Main probe & signal');
-
-    % 2) secondary probe vs TS
-    subplot(nrplots,1,2);
-    [ax2,h3,h4] = plotyy(xdata, handles.probe2, xdata, handles.TS_sm);
-    set(h3,'Color','b'); set(h4,'Color','k');
-    set(ax2,'XLim',[0 handles.dyn]);
-    set(ax2(1),'YColor','b'); set(ax2(2),'YColor','k');
-    xlabel('scan number'); ylabel('probe2');
-    title('Secondary probe & signal');
-
-    % 3) probes vs each other
-    subplot(nrplots,1,3);
-    [ax3,h5,h6] = plotyy(xdata, handles.probe2, xdata, handles.probe1);
-    set(h5,'Color','b'); set(h6,'Color','m');
-    set(ax3,'XLim',[0 handles.dyn]);
-    set(ax3(1),'YColor','b'); set(ax3(2),'YColor','m');
-    xlabel('scan number'); ylabel('probes');
-    title('Probes (main vs secondary)');
-
-else
-    % Only main probe vs TS
-    [ax,h1,h2] = plotyy(xdata, handles.probe1, xdata, handles.TS_sm);
-    set(h1,'Color','m'); set(h2,'Color','k');
-    set(ax,'XLim',[0 handles.dyn]);
-    set(ax(1),'YColor','m'); set(ax(2),'YColor','k');
-    xlabel('scan number'); ylabel('probe');
-    title('Main probe & signal');
-end
-
-% Save figure
-saveas(gcf, fullfile(handles.figdir,'trace_alignment.fig'));
-
-disp('Closing alignment tool to continue analysis');
+guidata(handles.figure1,handles);
 uiresume(handles.figure1);
-guidata(hObject, handles);
-close trAlign;
 
 
 % === Helper: get correlation value at a given lag ========================

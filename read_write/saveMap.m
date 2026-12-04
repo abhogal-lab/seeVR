@@ -1,6 +1,8 @@
 %% Helper function for saving
 function saveMap(data, savedir, name, info, opts)
 
+if nargin < 5, opts = struct(); end
+
 % Handle missing or empty 'info' → fall back to opts.info.map
 if nargin < 4 || isempty(info)
     if isfield(opts, 'info') && isfield(opts.info, 'map') && ~isempty(opts.info.map)
@@ -41,6 +43,7 @@ data = castDataToDatatype(data, info.Datatype);
 % -----------------------------------------------------------------
 % Write compressed NIfTI
 % -----------------------------------------------------------------
+savedir = seeVRDirectory(savedir);
 niftiwrite(data, fullfile(savedir, name), info, "Compressed", true);
 
 end

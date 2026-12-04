@@ -30,79 +30,93 @@
 %
 % mmask: this is the modified mask where voxels above the specified
 % threshold have been removed
-function [mmask] = remLV(data,mask,opts)
-warning('off')
-global opts
+function [mmask, opts] = remLV(data,mask,opts)
+if nargin < 3, opts = struct(); end
+opts = seeVRInitOpts(opts);
+if isfield(opts,'record_run') && opts.record_run
+    [mmask, opts] = seeVRRecordAnalysis(mfilename,{data,mask},opts);
+    return
+end
 
-mask = logical(mask);
 data = double(data);
+mask = isfinite(mask) & mask ~= 0;
+if ndims(data) == 3 && ismatrix(mask)
+    data = reshape(data,size(data,1),size(data,2),1,size(data,3));
+end
+if ~isequal([size(mask,1),size(mask,2),size(mask,3)], ...
+        [size(data,1),size(data,2),size(data,3)])
+    error('seeVR:MaskSize','Mask size must match the spatial dimensions of the data.');
+end
+seeVRRequireFields(opts,'info',mfilename);
+seeVRRequireFields(opts.info,{'map','mask'},mfilename);
+[voxel_ts,coordinates] = grabTimeseries(data,mask,'finite');
+SD = std(voxel_ts,0,2);
+MN = mean(voxel_ts,2);
+valid = SD > 0 & MN ~= 0 & isfinite(SD) & isfinite(MN);
+if ~any(valid)
+    error('seeVR:EmptyMask','Mask contains no finite time series with nonzero mean and variance.');
+end
 
-if isfield(opts,'verbose'); else; opts.verbose = 0; end %turn on/off select command output
-if isfield(opts,'niiwrite'); else; opts.niiwrite = 0; end
-if isfield(opts,'resultsdir'); else; opts.resultsdir = fullfile(pwd); end
-
-[x, y, z, ~] = size(data);
-[voxel_ts, coordinates] = grabTimeseries(data, mask);
-SD = nanstd(voxel_ts,0,2);
-MN = nanmean(voxel_ts,2);
-SDm = zeros(1,x*y*z); tSNR = zeros(1,x*y*z);
+SDm = zeros(size(mask));
+SDm(mask) = NaN;
 SDm(coordinates) = SD;
-SDm = reshape(SDm, size(mask));
-tSNR(coordinates) = MN./SD;
-tSNR = reshape(tSNR, size(mask));
-SDinv = 1/SDm;
-tNSR = 1/tSNR;
+tSNR = zeros(size(mask));
+SDinv = tSNR;
+tNSR = tSNR;
+tSNR(mask) = NaN;
+SDinv(mask) = NaN;
+tNSR(mask) = NaN;
+use = coordinates(valid);
+tSNR(use) = MN(valid) ./ SD(valid);
+SDinv(use) = 1 ./ SD(valid);
+tNSR(use) = SD(valid) ./ MN(valid);
 
-%save image
-
-saveMap(SDm, opts.resultsdir, 'tSD', opts.info.map, opts)
-saveMap(tSNR, opts.resultsdir, 'tSNR', opts.info.map, opts)
-saveMap(SDinv, opts.resultsdir, 'SDinv', opts.info.map, opts)
-saveMap(tNSR, opts.resultsdir, 'tNSR', opts.info.map, opts)
-
-
-%update WBmask to exclude unreliable signals
-mmask = mask;
-tNSR(isinf(tNSR)) = 0;
-tNSR(isnan(tNSR)) = 0;
-
-if isfield(opts,'LVpercentile')
-    opts.LVthresh = prctile(tNSR(:),opts.LVpercentile);
-elseif isfield(opts,'LVthresh')
+if isfield(opts,'LVpercentile') && ~isempty(opts.LVpercentile)
+    percentile = opts.LVpercentile;
+elseif isfield(opts,'LVthresh') && ~isempty(opts.LVthresh)
+    percentile = [];
 else
-    opts.LVthresh = prctile(tNSR(:),98);
+    percentile = 98;
 end
-
-mmask(isinf(tNSR)) = 0; mmask(tNSR > opts.LVthresh) = 0; %This step should remove vessels and garbage data
-
-%saves new brain mask excluding voxels
-name = ['mWBmask_',num2str(opts.LVthresh)];
-name(name == '.') = '_';
-saveMap(mmask, opts.resultsdir, name, opts.info.mask, opts)
-
-disp('saving tSD map');
-disp('saving tSNR map');
-disp('saving 1/tSD map')
-disp('saving tNSR map')
-disp('saving updated whole brain mask')
-
-% Plot
-figure;
-z = round(size(data,3)/2);
-subplot(1,4,1)
-imagesc(imrotate(mean(data(:,:,z,:),4),90));
-title('mean image', 'Color', 'w'); colormap(gray); cleanPlot;
-subplot(1,4,2)
-imagesc(imrotate(mask(:,:,z),90));
-title('original mask', 'Color', 'w'); cleanPlot;
-subplot(1,4,3)
-imagesc(imrotate(mmask(:,:,z),90));
-title('modified mask', 'Color', 'w'); cleanPlot;
-set(gcf, 'Units', 'pixels', 'Position', [200, 500, 600, 160]);
-subplot(1,4,4)
-imagesc(imrotate(mask(:,:,z)-mmask(:,:,z),90));
-title('difference', 'Color', 'w'); cleanPlot;
-set(gcf, 'Units', 'pixels', 'Position', [200, 500, 600, 160]);
-
+if ~isempty(percentile)
+    validateattributes(percentile,{'numeric'},{'scalar','finite','real','>=',0,'<=',100});
+    opts.LVthresh = prctile(tNSR(use),percentile);
+else
+    validateattributes(opts.LVthresh,{'numeric'},{'scalar','finite','real'});
 end
+mmask = mask & isfinite(tNSR) & tNSR <= opts.LVthresh;
+opts.mask_qc = struct('percentile',percentile,'effective_threshold',opts.LVthresh, ...
+    'input_voxels',nnz(mask),'valid_voxels',nnz(valid),'retained_voxels',nnz(mmask), ...
+    'removed_voxels',nnz(mask & ~mmask));
 
+opts = seeVRResultDir(opts);
+saveMap(SDm,opts.resultsdir,'tSD',opts.info.map,opts);
+saveMap(tSNR,opts.resultsdir,'tSNR',opts.info.map,opts);
+saveMap(SDinv,opts.resultsdir,'SDinv',opts.info.map,opts);
+saveMap(tNSR,opts.resultsdir,'tNSR',opts.info.map,opts);
+name = ['mWBmask_',strrep(num2str(opts.LVthresh),'.','_')];
+saveMap(mmask,opts.resultsdir,name,opts.info.mask,opts);
+
+if ~isfield(opts,'plot_qc') || opts.plot_qc
+    removed = mask & ~mmask;
+    slice = round(size(mask,3)/2);
+    if any(removed(:)) && ~any(removed(:,:,slice),'all')
+        [~,slice] = max(reshape(sum(removed,[1 2]),[],1));
+    end
+    fig = seeVRQCFigure(opts,'Large-vessel mask QC',[1060 420]);
+    layout = tiledlayout(fig,1,3,'TileSpacing','compact','Padding','compact');
+    title(layout,sprintf('Mask review | Slice %d | Threshold %.4g | Removed %d of %d (%.1f%%)', ...
+        slice,opts.LVthresh,nnz(removed),nnz(mask),100*nnz(removed)/nnz(mask)));
+    masks = {mask,mmask,removed};
+    names = {'Input mask','Retained mask','Removed voxels'};
+    colors = {[0.25 0.63 0.66],[0.12 0.57 0.55],[0.92 0.56 0.16]};
+    for k = 1:numel(masks)
+        ax = nexttile(layout);
+        imagesc(ax,rot90(masks{k}(:,:,slice)),[0 1]);
+        colormap(ax,[0.95 0.96 0.96; colors{k}]);
+        axis(ax,'image','off');
+        title(ax,names{k});
+    end
+    opts = seeVRExportQC(fig,opts,'remlv_mask_qc');
+end
+end

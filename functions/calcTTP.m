@@ -1,59 +1,66 @@
-function [ttp_map] = calculateTTPfromtau(data, probe, mask, opts)
+function [ttp_map, opts] = calcTTP(data, probe, mask, opts)
+if nargin < 4, opts = struct(); end
+opts = seeVRApplyDefaults(opts,struct('plot_qc',true));
 
-global opts
-input_probe = rescale(probe);
-
-coordinates = find(logical(mask(:)));
-
-% Smooth the CO2 probe data
-window_size = 5;
-smoothed_probe = input_probe;
-
-%calculate highest positive signal change (corresponding to first
-%onset)
-dt_smoothed_probe = rescale(gradient(smoothed_probe), -1, 1);
-figure;
-subplot(2,1,1); plot(rescale(smoothed_probe)); hold on; plot(dt_smoothed_probe)
-[PKS,LOCS] = findpeaks(dt_smoothed_probe,'MinPeakHeight',0.4,'NPeaks',3)
-subplot(2,1,2); plot(dt_smoothed_probe,'b'); hold on; scatter(LOCS(1),PKS(1));
-%first higher peak will correspond to rising edge
-on_index = LOCS(1) %start search around here
-%do the same for the negative signal
-[PKS,LOCS] = findpeaks(-dt_smoothed_probe,'MinPeakHeight',0.4,'NPeaks',3)
-hold on;  plot(-dt_smoothed_probe, 'g'); hold on; scatter(LOCS(1),PKS(1));
-off_index = LOCS(1)
-
-threshold = max(dt_smoothed_probe) * 0.1; % 10% of maximum gradient
-
-% find the value at which the signal crosses the threshold
-
-for ii=(on_index-15):on_index
-    if dt_smoothed_probe(1,ii) > threshold
-        onset = ii-1
-        break
-    else
-        continue
-    end
+seeVRRequireFields(opts,'TR',mfilename);
+validateattributes(opts.TR,{'numeric'},{'scalar','finite','positive'});
+validateattributes(probe,{'numeric'},{'vector','real','finite','nonempty'});
+if numel(probe) < 3 || range(probe) == 0
+    error('seeVR:NoTracePeaks','The probe must contain a usable onset and offset.');
 end
-
-%peak search window
-window = [onset:1:off_index+10];
-
-%crop data
-cr_data = data(:,window);
-%interpolate data by factor 10
-parfor ii = 1:length(data)
-    iCr_data(ii,:) = interp(cr_data(ii,:),10);
+probe = rescale(probe(:).');
+gradientProbe = rescale(gradient(probe),-1,1);
+[~,rising] = findpeaks(gradientProbe,'MinPeakHeight',0.4,'NPeaks',1);
+[~,falling] = findpeaks(-gradientProbe,'MinPeakHeight',0.4);
+if isempty(rising)
+    error('seeVR:NoTraceOnset','No usable positive peak in the probe derivative.');
 end
-
-ttp_values = zeros(length(data),1);
-for ii=1:length(cr_data)
-    [~,I] = max(iCr_data(ii,:));
-    ttp_values(ii) = (I/10)*opts.TR;
+falling = falling(find(falling > rising,1));
+if isempty(falling)
+    error('seeVR:NoTraceOffset','No usable negative peak after probe onset.');
 end
+threshold = max(gradientProbe)*0.1;
+search = max(1,rising-15):rising;
+first = find(gradientProbe(search) > threshold,1);
+if isempty(first)
+    error('seeVR:NoTraceOnset','No usable onset threshold crossing.');
+end
+onset = max(1,search(first)-1);
+window = onset:min(numel(probe),falling+10);
+if ismatrix(data)
+    coordinates = find(mask(:));
+    voxels = double(data);
+else
+    [voxels,coordinates] = grabTimeseries(double(data),mask,'finite');
+end
+if size(voxels,1) ~= numel(coordinates) || size(voxels,2) ~= numel(probe)
+    error('seeVR:TraceDataSize','Data rows must match masked voxels and data columns must match the probe.');
+end
+times = zeros(numel(coordinates),1);
+parfor k = 1:numel(coordinates)
+    [~,peak] = max(interp(voxels(k,window),10));
+    times(k) = (peak/10)*opts.TR;
+end
+ttp_map = zeros(size(mask));
+ttp_map(coordinates) = times;
+opts.ttp_onset = onset;
+opts.ttp_offset = falling;
+opts.ttp_window = [window(1),window(end)];
 
-ttp_map = zeros(1, numel(mask));
-ttp_map(coordinates) = ttp_values;
-ttp_map = reshape(ttp_map, size(mask));
-
+if opts.plot_qc
+    [time,label] = seeVRQCTime(numel(probe),opts);
+    fig = seeVRQCFigure(opts,'Time-to-peak search');
+    layout = tiledlayout(fig,2,1,'TileSpacing','compact','Padding','compact');
+    ax1 = nexttile(layout);
+    plot(ax1,time,probe,'Color',[0.18 0.21 0.24],'LineWidth',1.6);
+    ylabel(ax1,'Probe (scaled)');
+    ax2 = nexttile(layout);
+    plot(ax2,time,gradientProbe,'Color',[0.11 0.42 0.43],'LineWidth',1.6);
+    xline(ax2,time(onset),'--','Onset');
+    xline(ax2,time(falling),'--','Offset');
+    ylabel(ax2,'Derivative (scaled)');
+    xlabel(ax2,label);
+    linkaxes([ax1 ax2],'x');
+    opts = seeVRExportQC(fig,opts,'time_to_peak');
+end
 end

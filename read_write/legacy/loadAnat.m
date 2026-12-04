@@ -2,10 +2,10 @@
 %function to load niftii images untouched. Output is the image data
 %and info structure containing matrix and resolution info
 
-function [image info] = loadAnat(pathname, filename)
-
-warning('off')
-global opts;
+function [image, info, opts] = loadAnat(pathname, filename, opts)
+if nargin < 3, opts = struct(); end
+opts = seeVRInitOpts(opts);
+warningCleanup = seeVRSuppressWarnings(); %#ok<NASGU>
 
 if ~ispc
     if filename(end) == char(10); filename(end) = []; end

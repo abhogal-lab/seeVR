@@ -1,18 +1,18 @@
-
-function [maps, BP_ref, bpData] = gaslessCVR(data, mask, refmask, nuisance, opts)
+function [maps, BP_ref, bpData, opts] = iCVR(data, mask, refmask, nuisance, opts)
+%ICVR Estimate relative CVR from a BOLD reference without a gas trace.
+%   maps.nCVRidx is normalized to the response in refmask.
+%   Supply [] for nuisance to fit without nuisance covariates.
 % Copyright (C) Alex A. Bhogal
-% gaslessCVR: resting-state CVR via GLM of a band-passed reference regressor
-% CVR index = beta for the reference regressor; nuisance (if provided) is included
-% solely to remove variance, but is not of direct interest.
-global opts
+
+if nargin < 5, opts = struct(); end
+opts = seeVRInitOpts(opts);
 %% ---- Quiet common warnings (safe-guard) --------------------------------
+warningCleanup = seeVRSuppressWarnings( ...
+    'MATLAB:rankDeficientMatrix', ...
+    'MATLAB:nearlySingularMatrix', ...
+    'MATLAB:singularMatrix'); %#ok<NASGU>
 try
-    warning('off');
-    warning('off', 'MATLAB:rankDeficientMatrix');
-    warning('off', 'MATLAB:nearlySingularMatrix')
-    warning('off', 'MATLAB:singularMatrix')
     spmd
-        warning('off');
         warning('off', 'MATLAB:rankDeficientMatrix');
         warning('off', 'MATLAB:nearlySingularMatrix')
         warning('off', 'MATLAB:singularMatrix')
@@ -42,20 +42,20 @@ end
 % Prepare nuisance (optional preprocessing)
 if opts.prepNuisance
     reference  = meanTimeseries(data, refmask);      % 1 x T
-    [np, ~]    = prepNuisance(nuisance, reference, opts);
+    [np, ~, opts] = prepNuisance(nuisance, reference, opts);
     clear reference
 else
     np = nuisance;
 end
 
 % Output dirs
+opts = seeVRResultDir(opts,'','',true);
 if isempty(np) || nnz(np)==0
     opts.CVRidxdir = fullfile(opts.resultsdir,'CVRidx'); 
 else
     opts.CVRidxdir = fullfile(opts.resultsdir,'CVRidx_inclNuisance');
 end
-if ~exist(opts.CVRidxdir,'dir'), mkdir(opts.CVRidxdir); end
-if ~isfield(opts,'figdir'), opts.figdir = opts.CVRidxdir; end
+opts.CVRidxdir = seeVRDirectory(opts.CVRidxdir);
 
 %% ---- Data shapes --------------------------------------------------------
 [xx,yy,zz,NT] = size(data);
@@ -115,12 +115,19 @@ else
 end
 
 %% ---- QC plot of ref regressor ------------------------------------------
-figure; hold on
-plot(rescale(mean_ts),'DisplayName','mean reference time-series');
-plot(rescale(BP_ref)+0.2,'DisplayName','BP reference (offset)');
-title('reference regressor before and after bandpass');
-xlabel('image volumes'); ylabel('a.u.'); legend('show');
-saveas(gcf, fullfile(opts.figdir,'reference_regressor.fig'));
+if ~isfield(opts,'plot_qc') || opts.plot_qc
+    fig = seeVRQCFigure(opts,'Reference signal after filtering');
+    ax = axes(fig);
+    [time,label] = seeVRQCTime(numel(BP_ref),opts);
+    plot(ax,time,rescale(mean_ts),'Color',[0.18 0.21 0.24], ...
+        'LineWidth',1.6,'DisplayName','Input reference');
+    hold(ax,'on');
+    plot(ax,time,rescale(BP_ref),'--','Color',[0.11 0.42 0.43], ...
+        'LineWidth',1.7,'DisplayName','Filtered reference');
+    xlabel(ax,label); ylabel(ax,'Normalized amplitude');
+    legend(ax,'Location','best');
+    opts = seeVRExportQC(fig,opts,'reference_regressor');
+end
 
 %% ---- Build GLM design: intercept + (optional) nuisance + reference -----
 BP_ref_scaled = rescale(BP_ref(:));       % T x 1; you can switch to zscore if desired

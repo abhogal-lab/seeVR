@@ -33,20 +33,21 @@
 %
 % delta: a map of calculated signal changes from baseline
 
-function [delta] = basicCVR(data, mask, base_idx, stim_idx, opts)
+function [delta, opts] = basicCVR(data, mask, base_idx, stim_idx, opts)
+if nargin < 5, opts = struct(); end
+opts = seeVRInitOpts(opts);
 
-warning('off')
-global opts
+seeVRRequireFields(opts,'info',mfilename);
+seeVRRequireFields(opts.info,'map',mfilename);
+opts = seeVRResultDir(opts,'','',true);
+[stim_idx,~,~] = seeVRFrameRange(data,mask,stim_idx,'Select stimulus period',false,opts);
+opts.stim_idx = stim_idx;
 
 disp('Normalizing to baseline')
-data = normTimeseries(data,mask,base_idx);
-sBOLD = data; sBOLD(isnan(sBOLD)) = 0;
-
-sBOLD( sBOLD == 0) = NaN;
-data = sBOLD; clear sBOLD;
-
-base = nanmean(data(:,:,:,base_idx(1):base_idx(2)),4);
-stim = nanmean(data(:,:,:,stim_idx(1):stim_idx(2)),4);
+[data, opts] = normTimeseries(data,mask,base_idx,opts);
+base_idx = opts.norm_idx;
+base = mean(data(:,:,:,base_idx(1):base_idx(2)),4,'omitnan');
+stim = mean(data(:,:,:,stim_idx(1):stim_idx(2)),4,'omitnan');
 delta = stim - base; delta(~mask) = NaN;
 
 delta(delta > 20) = 0; delta(delta < -20) = 0; %remove large BOLD

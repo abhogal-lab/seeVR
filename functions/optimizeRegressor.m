@@ -1,4 +1,6 @@
-function [newprobe] = optimizeRegressor(probe, data, refmask, opts)
+function [newprobe, opts] = optimizeRegressor(probe, data, refmask, opts)
+if nargin < 4, opts = struct(); end
+opts = seeVRInitOpts(opts);
 
 if ~isfield(opts,'rescale_probe'); opts.rescale_probe = 1; end       %rescaling may be helful for initial refinement run
 if ~isfield(opts,'corr_thresh'); opts.corr_thresh = 0.7; end         %threshold by which to accept correlated voxels during the refinement of the BOLD regressor
@@ -178,24 +180,25 @@ while stop==0
     end
 
 end
-figure(15);
-for ii=1:size(keep_probes,1); legendInfo{ii} = ['probe ',int2str(ii)]; end
-subplot(3,1,1);
-plot(probe,'LineWidth',2); title('input probe' )
-subplot(3,1,2);
-plot(keep_probes','LineWidth',2); title('probe iterations');
-legend(legendInfo)
-subplot(3,1,3);
-plot(newprobe,'LineWidth',2); title('optimized probe');
-try % patched: safe saveas (no-op if no figure)
-    h = gcf;
-    if ~isempty(h) && ishghandle(h)
-        saveas(h, fullfile(opts.resultsdir,'all_probes.fig'));
-    end
-catch
-    % no-op
+opts.refinement_iterations = size(keep_probes,1);
+opts.refinement_final_rmse = rmse;
+opts = seeVRResultDir(opts,'','',true);
+if ~isfield(opts,'plot_qc') || opts.plot_qc
+    fig = seeVRQCFigure(opts,'Probe refinement',[900 560]);
+    layout = tiledlayout(fig,3,1,'TileSpacing','compact','Padding','compact');
+    [time,label] = seeVRQCTime(numel(probe),opts);
+    ax1 = nexttile(layout);
+    plot(ax1,time,probe,'Color',[0.18 0.21 0.24],'LineWidth',1.6);
+    title(ax1,'Input probe');
+    ax2 = nexttile(layout);
+    plot(ax2,time,keep_probes.','Color',[0.62 0.66 0.68],'LineWidth',1.0);
+    title(ax2,sprintf('Refinement iterations (%d)',opts.refinement_iterations));
+    ax3 = nexttile(layout);
+    plot(ax3,time,newprobe,'Color',[0.11 0.42 0.43],'LineWidth',1.7);
+    title(ax3,'Final probe'); xlabel(ax3,label);
+    linkaxes([ax1 ax2 ax3],'x');
+    opts = seeVRExportQC(fig,opts,'all_probes');
 end
-%save the final probe
 save(fullfile(opts.resultsdir,'final_probe.mat'), 'newprobe');
 
 disp('Finished creating optimized regressor')
