@@ -13,6 +13,70 @@
 
 ---
 
+## Getting started
+
+Clone the toolbox or download and extract the repository.
+
+```bash
+git clone https://github.com/abhogal-lab/seeVR.git
+```
+
+In MATLAB, add the toolbox root (the folder containing `setup_seeVR.m`) to your
+path. Replace the example path with the location of your checkout.
+
+```matlab
+addpath('path/to/seeVR');
+```
+
+### Start each pipeline with setup and options
+
+Begin each analysis script by running `setup_seeVR` and declaring the options
+for that run. Setup adds the toolbox's runtime folders to the MATLAB path.
+`seeVRInitOpts()` creates an empty MATLAB struct. Set shared options such as
+`opts.resultsdir` and any workflow-specific settings together at the top of
+the script.
+
+```matlab
+setup_seeVR;
+
+opts = seeVRInitOpts();
+opts.resultsdir = fullfile(pwd, 'RESULTS');
+opts.plot_qc = false;
+% opts.TR = 2;  % Set the actual TR in seconds if the NIfTI header lacks it.
+
+% Use your own data folder, filenames, and baseline frame range.
+dataDir = 'path/to/data';
+[bold, ~, ~, opts] = loadDataSeeVR(dataDir, 'bold.nii.gz', opts, 'type', 'ts');
+[mask, ~, ~, opts] = loadDataSeeVR(dataDir, 'mask.nii.gz', opts, 'type', 'mask');
+[normalized, opts] = normTimeseries(bold, mask, [1 20], opts);
+```
+
+Pass `opts` explicitly from one step to the next. Each function reads the
+fields it needs, applies its own defaults where applicable, and may add
+metadata or derived settings. Functions that use `seeVRApplyDefaults` fill
+missing or empty fields and keep values you set, including `false` and `0`.
+Supply the required fields for your workflow. For example, the BOLD loader
+reads `TR` from the NIfTI header when available, and analyses such as `basicCVR`
+require `opts.resultsdir`.
+
+When a function returns `opts`, capture it as the final output and pass it
+on. This carries forward the BOLD header and timing information from
+`loadDataSeeVR` and the selected baseline frames from `normTimeseries`.
+Use `help loadDataSeeVR` or the help for your analysis function to check its
+supported options and argument order.
+
+### Options for batch workflows
+
+- Set `opts.qc_visible = false` to export supported quality-control figures
+  without displaying them. Those figures are saved as PNG and MATLAB FIG files
+  under `opts.resultsdir/plotting`. Set `opts.qc_pdf = true` to also save PDFs
+  or `opts.plot_qc = false` to skip supported quality-control plots.
+- When using the GLM in `lagCVR`, set `opts.glm_batch_voxels` to a smaller
+  positive integer, such as `128`, to reduce working memory during the lag
+  search.
+
+---
+
 ## Why use seeVR?
 
 - **Purpose-built for CVR & hemodynamics**: pipelines and helpers aimed at hypercapnia/breath-hold/resting-state use cases - goto www.seeVR.nl.  
@@ -60,14 +124,3 @@ Tutorials and test data available at the [seeVR toolbox website](https://www.see
 - `main_functions/`, `functions/`, `helper/`, `plotting/`, `read_write/`, `registration/` — analysis code, utilities & helpers.  
 - `seeVieweR/` — [Visualization tool](https://github.com/abhogal-lab/seeVieweR) (3-D/4-D).  
 - `gas_import/`, `resources/` — domain-specific helpers/resources.  
-
----
-
-## Installation
-
-### Option A — clone for the toolbox (analysis code)
-```bash
-git clone https://github.com/abhogal-lab/seeVR.git
-
-- Or just download and add to MATLAB path 
-
