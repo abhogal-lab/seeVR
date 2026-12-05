@@ -13,6 +13,18 @@
 
 ---
 
+## Tutorials
+
+Sign in with a MathWorks account and open a tutorial in MATLAB Online. Run the first section to download the demo data into your workspace. The script reuses a complete local copy on later runs.
+
+| Tutorial | What you will do | Launch |
+| --- | --- | --- |
+| 1. CVR using hypercapnia | Align measured CO₂ with BOLD MRI and compare CVR and lag maps. | [![Open in MATLAB Online](https://www.mathworks.com/images/responsive/global/open-in-matlab-online.svg)](https://matlab.mathworks.com/open/github/v1?repo=abhogal-lab/seeVR&file=tutorials/seeVR_DEMO1.mlx) |
+| 2. CVR without respiratory traces | Use a BOLD reference to estimate relative CVR and lag without a measured CO₂ trace. | [![Open in MATLAB Online](https://www.mathworks.com/images/responsive/global/open-in-matlab-online.svg)](https://matlab.mathworks.com/open/github/v1?repo=abhogal-lab/seeVR&file=tutorials/seeVR_DEMO2.mlx) |
+| 3. Dispersion mapping | Estimate how the BOLD response spreads over time and compare dispersion with lag and CVR. | [![Open in MATLAB Online](https://www.mathworks.com/images/responsive/global/open-in-matlab-online.svg)](https://matlab.mathworks.com/open/github/v1?repo=abhogal-lab/seeVR&file=tutorials/seeVR_DEMO3.mlx) |
+
+Visit the [seeVR tutorial pages](https://www.seevr.nl/tutorials/) for interactive explanations, example results, and manual dataset downloads.
+
 ## Getting started
 
 Clone the toolbox or download and extract the repository.
@@ -105,13 +117,6 @@ supported options and argument order.
 - **3-D/4-D volume viewer** with overlays, color/alpha control, slice masks (X/Y/Z), vessel erosion (skeleton protection), colormap flipping, lighting/denoising toggles, background, and export (PNG/SVG/GIF/MP4).  
 
 ![LOGO](docs/volumetric.png)
-
-### Tutorials & docs
-- Walk-throughs for **CO₂ CVR** and **breath-hold/resting-state CVR**, with template scripts.
-
-Tutorials and test data available at the [seeVR toolbox website](https://www.seevr.nl/tutorials/)
-
----
 
 ### Bug Reporting
 - contact me if you need some advice on how to put together a pipeline
