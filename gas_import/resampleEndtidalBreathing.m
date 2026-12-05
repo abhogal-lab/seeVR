@@ -106,10 +106,10 @@ if opts.plot_qc
     waveform = {PCO2mmHg1,PO2mmHg1};
     sampled = {yi,yyi};
     names = {'CO₂','O₂'};
-    axesHandles = gobjects(1,4);
+    axesHandles = gobjects(2,2);
     for channel = 1:2
         ax = nexttile(layout,(channel-1)*2+1);
-        axesHandles((channel-1)*2+1) = ax;
+        axesHandles(channel,1) = ax;
         hold(ax,'on');
         plot(ax,xi+nMRTimes(1)-origin,sampled{channel},'Color',[0.11 0.42 0.43], ...
             'LineWidth',1.7,'DisplayName','Resampled');
@@ -124,13 +124,17 @@ if opts.plot_qc
         ylabel(ax,'Pressure (mmHg)');
         legend(ax,'Location','best');
         ax = nexttile(layout,(channel-1)*2+2);
-        axesHandles(channel*2) = ax;
+        axesHandles(channel,2) = ax;
         plot(ax,MRTimes1-origin,scaleTraceToReferenceRange(waveform{channel},originals{channel}), ...
             'Color',[0.23 0.33 0.43],'LineWidth',1.15);
         title(ax,[names{channel} ' breathing waveform']);
         ylabel(ax,'Display scale');
     end
-    linkaxes(axesHandles,'x');
+    for column = 1:2
+        linkedAxes = axesHandles(:,column);
+        linkaxes(linkedAxes,'x');
+        seeVRTightXLimits(linkedAxes);
+    end
     xlabel(layout,'Time from recorded start (s)');
     opts = seeVRExportQC(fig,opts,'respiract_resampling_diagnostic');
 end

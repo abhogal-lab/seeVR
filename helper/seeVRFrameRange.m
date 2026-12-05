@@ -8,6 +8,7 @@ if interactive
     fig = figure;
     cleanup = onCleanup(@() closeIfOpen(fig)); %#ok<NASGU>
     plot(meanTimeseries(data,mask));
+    seeVRTightXLimits(gca);
     title(titleText);
     [range,~] = ginput(2);
     if numel(range) ~= 2

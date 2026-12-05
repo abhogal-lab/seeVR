@@ -197,6 +197,7 @@ if ~isfield(opts,'plot_qc') || opts.plot_qc
     plot(ax3,time,newprobe,'Color',[0.11 0.42 0.43],'LineWidth',1.7);
     title(ax3,'Final probe'); xlabel(ax3,label);
     linkaxes([ax1 ax2 ax3],'x');
+    seeVRTightXLimits([ax1 ax2 ax3]);
     opts = seeVRExportQC(fig,opts,'all_probes');
 end
 save(fullfile(opts.resultsdir,'final_probe.mat'), 'newprobe');

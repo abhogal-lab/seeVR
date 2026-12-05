@@ -109,7 +109,7 @@ legend([h4 h5 h6],{'vec1 norm','vec2 original norm','vec2 aligned norm'},...
 xlabel('Sample Index'); ylabel('Normalized Amplitude');
 
 
-% If you want, you can link x-axes:
-% linkaxes([ax1 ax2 ax3],'x');
+seeVRTightXLimits(ax1);
+seeVRTightXLimits([ax2 ax3]);
 
 end

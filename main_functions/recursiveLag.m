@@ -264,6 +264,7 @@ if opts.plot && regCounter >= 2 && (~isfield(opts,'plot_qc') || opts.plot_qc)
     end
     xlabel('Time (s)'); ylabel('z‑scored amplitude'); grid on
     title('Average time‑course of each updated regressor');
+    seeVRTightXLimits(gca);
     colormap(cmap); cb = colorbar; cb.Label.String = 'Iteration (early → late)';
 end
 

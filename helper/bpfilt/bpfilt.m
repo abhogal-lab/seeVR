@@ -91,6 +91,7 @@ if isplot
     %subplot(2,1,2);
     hold on
     plot(f,abs(spektrum),'r');
+    seeVRTightXLimits(gca);
     title(sprintf('Power spectrum of the band-pass filtered signal in (%.3f, %.3f) Hz',f1,f2));
 end
 
@@ -104,8 +105,10 @@ if isplot
     figure;
     subplot(2,1,1);
     plot(time,signal);
+    seeVRTightXLimits(gca);
     title('The original time series');
     subplot(2,1,2);
     plot(time,y);
+    seeVRTightXLimits(gca);
     title(sprintf('The band-pass filtered time series in (%.3f, %.3f) Hz',f1,f2));
 end

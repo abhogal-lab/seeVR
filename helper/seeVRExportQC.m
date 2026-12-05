@@ -19,6 +19,9 @@ for ax = reshape(axesHandles,1,[])
         'XColor',[0.18 0.21 0.24],'YColor',[0.18 0.21 0.24],'TickDir','out');
     ax.Title.Color = [0.12 0.16 0.20];
     if isempty(findobj(ax,'Type','image')) && strcmp(ax.Visible,'on')
+        if strcmp(ax.XLimMode,'auto') && strcmp(ax.XScale,'linear')
+            seeVRTightXLimits(ax);
+        end
         ax.YGrid = 'on';
         ax.GridAlpha = 0.13;
     end

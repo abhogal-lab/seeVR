@@ -61,6 +61,7 @@ if opts.plot_qc
     ylabel(ax2,'Derivative (scaled)');
     xlabel(ax2,label);
     linkaxes([ax1 ax2],'x');
+    seeVRTightXLimits([ax1 ax2]);
     opts = seeVRExportQC(fig,opts,'time_to_peak');
 end
 end

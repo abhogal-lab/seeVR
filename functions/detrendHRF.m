@@ -38,6 +38,7 @@ if isfield(opts,'verbose') && opts.verbose && (~isfield(opts,'plot_qc') || opts.
     plot(ax2,time,detrended.','LineWidth',1.25);
     title(ax2,'Detrended signals'); ylabel(ax2,'Signal'); xlabel(ax2,label);
     linkaxes([ax1 ax2],'x');
+    seeVRTightXLimits([ax1 ax2]);
     opts = seeVRExportQC(fig,opts,'detrend_hrf');
 end
 end

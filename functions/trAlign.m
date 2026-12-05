@@ -224,7 +224,7 @@ axes(handles.traces); cla(handles.traces);
 [ax,h1,h2] = plotyy(handles.xdata, handles.probe1, ...
                     handles.xdata, handles.TS_sm);
 set(ax,'XTick',[], 'XTickLabel',[], 'YTick',[], 'YTickLabel',[]);
-set(ax, 'XLim', [0, handles.dyn]);
+seeVRTightXLimits(ax);
 set(h1, 'Color','m', 'LineWidth', 1.5, 'HitTest','off');
 set(h2, 'Color','k', 'LineWidth', 1.5, 'HitTest','off');
 xlabel(handles.traces,'Click to place reference line','FontSize',8);
@@ -251,6 +251,7 @@ xline(curLag, '-r', 'LineWidth', 2);
 
 set(gca,'XTick',[], 'XTickLabel',[], 'YTick',[], 'YTickLabel',[]);
 title('xcorr', 'FontWeight','normal');
+seeVRTightXLimits(handles.correlation);
 
 % Move numeric info to x-label area: between plots and slider
 xlabel(sprintf('lag = %d   |   offset = %d   |   xcorr = %.3f', ...
@@ -366,7 +367,7 @@ axes(handles.traces); cla(handles.traces);
 [ax,h1,h2] = plotyy(handles.xdata, handles.probe1, ...
                     handles.xdata, handles.TS_sm);
 set(ax,'XTick',[], 'XTickLabel',[], 'YTick',[], 'YTickLabel',[]);
-set(ax, 'XLim', [0, handles.dyn]);
+seeVRTightXLimits(ax);
 set(h1, 'Color','m', 'LineWidth', 1.5, 'HitTest','off');
 set(h2, 'Color','k', 'LineWidth', 1.5, 'HitTest','off');
 xlabel(handles.traces,'Click to place reference line','FontSize',8);
@@ -401,6 +402,7 @@ xline(curLag, '-r', 'LineWidth', 1.5);
 
 set(gca,'XTick',[], 'XTickLabel',[], 'YTick',[], 'YTickLabel',[]);
 title('xcorr', 'FontWeight','normal');
+seeVRTightXLimits(handles.correlation);
 xlabel(sprintf('lag = %d   |   offset = %d   |   xcorr = %.3f', ...
                curLag, handles.offset, curR));
 
@@ -456,6 +458,7 @@ if handles.opts.plot_qc
         ylabel(ax,'Secondary probe');
     end
     xlabel(ax,label);
+    seeVRTightXLimits(findobj(layout,'Type','axes'));
     handles.opts = seeVRExportQC(fig,handles.opts,'trace_alignment');
 end
 guidata(handles.figure1,handles);
@@ -514,7 +517,7 @@ axes(handles.traces); cla(handles.traces);
 [ax,h1,h2] = plotyy(handles.xdata, handles.probe1, ...
                     handles.xdata, handles.TS_sm);
 set(ax,'XTick',[], 'XTickLabel',[], 'YTick',[], 'YTickLabel',[]);
-set(ax, 'XLim', [0, handles.dyn]);
+seeVRTightXLimits(ax);
 set(h1, 'Color','m', 'LineWidth', 1.5, 'HitTest','off');
 set(h2, 'Color','k', 'LineWidth', 1.5, 'HitTest','off');
 xlabel(handles.traces,'Click to place reference line','FontSize',8);

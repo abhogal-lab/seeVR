@@ -27,6 +27,11 @@ ylabel(ax,'Signal');
 xlabel(ax,timeLabel);
 axesHandles(end+1) = ax;
 linkaxes(axesHandles,'x');
+if isempty(findobj(axesHandles,'Type','image'))
+    seeVRTightXLimits(axesHandles);
+elseif numel(time) > 1
+    xlim(axesHandles(1),[time(1) time(end)]);
+end
 [opts,files] = seeVRExportQC(fig,opts,stem);
 end
 

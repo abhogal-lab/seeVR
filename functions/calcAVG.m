@@ -30,6 +30,7 @@ switch nargin
         avgVal = mean(vector(idx(1):dx(2),1))
     case 1 % user defined points
         figure; plot(vector)
+        seeVRTightXLimits(gca);
         title('Select start and end point of epoch');
         [idx,~] = ginput(2); idx = round(idx);
         close;
